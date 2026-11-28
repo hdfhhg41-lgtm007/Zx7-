@@ -200,6 +200,7 @@ import {
   SurroundingsSnapshot,
   VisionMode,
   ZaraEmotionMode,
+  normalizeToFemaleVoiceName,
 } from './types';
 
 const CONFIG_STORAGE_KEY = 'zara_personality_config_v5';
@@ -382,9 +383,10 @@ export default function App() {
       ownerOnlyRomance: true,
       isOwnerSessionUnlocked: true,
       voicePitch: 1.05,
-      voiceSpeed: 0.98,
+      voiceSpeed: 1.03,
       voiceGender: 'female',
       voiceName: 'Zephyr',
+      emotionalVoiceEnabled: true,
       avatarOutfit: 'cyber_rose',
       portraitId: DEFAULT_ZARA_HOME_PORTRAIT_ID,
       ambientVisionEnabled: true,
@@ -420,10 +422,11 @@ export default function App() {
           affectionLevel: Number.isFinite(affNum) ? affNum : 100,
           obedienceLevel: Number.isFinite(obdNum) ? obdNum : 100,
           voiceSpeed:
-            Number.isFinite(speedNum) && speedNum >= 0.5 && speedNum <= 1.5 ? speedNum : 0.98,
+            Number.isFinite(speedNum) && speedNum >= 0.5 && speedNum <= 1.5 ? speedNum : 1.03,
           voicePitch:
             Number.isFinite(pitchNum) && pitchNum >= 0.5 && pitchNum <= 1.5 ? pitchNum : 1.05,
-          voiceName: parsed?.voiceName || 'Zephyr',
+          voiceName: normalizeToFemaleVoiceName(parsed?.voiceName),
+          emotionalVoiceEnabled: parsed?.emotionalVoiceEnabled ?? true,
           avatarOutfit: parsed?.avatarOutfit || 'cyber_rose',
           portraitId:
             isBuiltin2DPortraitId(parsed?.portraitId) ||
@@ -438,7 +441,7 @@ export default function App() {
           showHudQuickBar: parsed?.showHudQuickBar ?? true,
           heartLockEnabled: parsed?.heartLockEnabled ?? false,
           heartLockUnlocked: parsed?.heartLockEnabled ? false : true,
-          voiceGender: parsed?.voiceGender || 'female',
+          voiceGender: 'female',
           ownerOnlyRomance: parsed?.ownerOnlyRomance ?? true,
           isOwnerSessionUnlocked: parsed?.isOwnerSessionUnlocked ?? true,
           userNickname: parsed?.userNickname || 'Jaan',
@@ -2760,7 +2763,7 @@ export default function App() {
     const heartLockedNow = Boolean(config.heartLockEnabled && !config.heartLockUnlocked);
     const activeAssistantId = 'zara' as const;
     const activeAssistantProfile = getAssistantProfile(activeAssistantId);
-    const effectiveVoiceForAssistant = config.voiceName || 'Zephyr';
+    const effectiveVoiceForAssistant = normalizeToFemaleVoiceName(config.voiceName);
     const effectiveLoveMode = Boolean(isOwnerVerified && config.loveMode && !heartLockedNow);
     const baseEmotionMode: ZaraEmotionMode = heartLockedNow
       ? 'calm'
@@ -2880,9 +2883,10 @@ export default function App() {
             unfilteredBoldTalk: effectiveLoveMode ? (config.unfilteredBoldTalk ?? true) : false,
             userNickname: config.userNickname || 'Friend',
             voiceName: effectiveVoiceForAssistant,
+            emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
             memoryDigest: contextualMemoryDigest,
             scheduleNote,
-            skipServerTts: true,
+            skipServerTts: config.autoSpeak === false,
             brainMode: config.brainMode || 'auto',
             ttsEngine: config.ttsEngine || 'hunter_tts_ultra_premium',
             enabledAiEngines: config.enabledAiEngines,
@@ -2975,10 +2979,8 @@ export default function App() {
           language,
           pitch: config.voicePitch,
           rate: config.voiceSpeed,
-          voiceName:
-            replyAssistantId === 'zara'
-              ? config.voiceName || 'Zephyr'
-              : getAssistantProfile(replyAssistantId).defaultVoice,
+          voiceName: effectiveVoiceForAssistant,
+          emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
           loveMode: serverVerified && replyAssistantId === 'zara' && !heartLockedNow ? config.loveMode : false,
           romanceIntensity:
             serverVerified && replyAssistantId === 'zara' && !heartLockedNow
@@ -2989,6 +2991,8 @@ export default function App() {
               ? config.emotionMode || 'apnapan'
               : 'calm',
           base64Audio: serverAudio,
+          audioMimeType: data.audioMimeType,
+          userText: displayUserText,
         });
       }
 
@@ -3100,7 +3104,7 @@ export default function App() {
 
       const activeAssistantId = 'zara' as const;
       const activeAssistantProfile = getAssistantProfile(activeAssistantId);
-      const effectiveVoiceForAssistant = config.voiceName || 'Zephyr';
+      const effectiveVoiceForAssistant = normalizeToFemaleVoiceName(config.voiceName);
 
       const contextualVoiceDigest = !heartLockedNow
         ? buildMemoryAndScheduleDigest(activeMemList, activeThread, schedules, 'voice command')
@@ -3153,6 +3157,7 @@ export default function App() {
                   : false,
               userNickname: config.userNickname || 'Friend',
               voiceName: effectiveVoiceForAssistant,
+              emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
               memoryDigest: contextualVoiceDigest,
               allowClientInterceptFastPath: false,
               hasPendingConfirm: Boolean(pendingConfirmAction),
@@ -3395,10 +3400,8 @@ export default function App() {
           language,
           pitch: config.voicePitch,
           rate: config.voiceSpeed,
-          voiceName:
-            replyAssistantId === 'zara'
-              ? config.voiceName || 'Zephyr'
-              : getAssistantProfile(replyAssistantId).defaultVoice,
+          voiceName: effectiveVoiceForAssistant,
+          emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
           loveMode:
             serverVerified && replyAssistantId === 'zara' && !heartLockedNow
               ? config.loveMode
@@ -3412,6 +3415,8 @@ export default function App() {
               ? config.emotionMode || 'apnapan'
               : 'calm',
           base64Audio: heard && detectScheduleCommandFromText(heard) ? undefined : data.audio,
+          audioMimeType: data.audioMimeType,
+          userText: heard,
         });
       } else {
         const errPayload = await res.json().catch(() => null);
@@ -3508,28 +3513,10 @@ export default function App() {
     );
     alwaysOnRef.current = listener;
 
-    let savedContinuousOn = false;
+    // Never auto-start microphone on app boot; wait for explicit user tap
     try {
-      savedContinuousOn = localStorage.getItem(ALWAYS_ON_VOICE_KEY) === '1';
+      localStorage.setItem(ALWAYS_ON_VOICE_KEY, '0');
     } catch {}
-
-    // Only auto-start on load if mic permission was previously granted AND user left continuous mode ON
-    if (
-      savedContinuousOn &&
-      !isPinLocked &&
-      typeof navigator !== 'undefined' &&
-      navigator.permissions?.query
-    ) {
-      navigator.permissions
-        .query({ name: 'microphone' as PermissionName })
-        .then((perm) => {
-          if (perm.state === 'granted' && alwaysOnRef.current) {
-            setAlwaysOnVoiceEnabled(true);
-            alwaysOnRef.current.start();
-          }
-        })
-        .catch(() => {});
-    }
 
     // Unlock Web Audio cleanly on first touch without racing against the Voice ON/OFF button onClick
     const unlockOnFirstTouch = () => {
@@ -3547,6 +3534,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    audioService.setEmotionalVoiceEnabled(config.emotionalVoiceEnabled !== false);
+  }, [config.emotionalVoiceEnabled]);
+
+  useEffect(() => {
     alwaysOnRef.current?.setLanguage(language);
   }, [language]);
 
@@ -3557,7 +3548,7 @@ export default function App() {
     );
   }, [securityConfig.wakeWordOnlyMode, securityConfig.customWakeWord]);
 
-  // Keep 24/7 Voice Commander running in Standby & Background; pause during active Audio Call or direct capture
+  // Manage active listener pause/stop state — NEVER auto-start microphone without user tap!
   useEffect(() => {
     if (!alwaysOnRef.current) return;
 
@@ -3567,12 +3558,8 @@ export default function App() {
     }
     if (isHomeMicActive || showAudioCall) {
       alwaysOnRef.current.setPaused(true);
-    } else {
-      if (!alwaysOnRef.current.isRunning()) {
-        alwaysOnRef.current.start();
-      } else {
-        alwaysOnRef.current.setPaused(false);
-      }
+    } else if (alwaysOnRef.current.isRunning()) {
+      alwaysOnRef.current.setPaused(false);
     }
   }, [alwaysOnVoiceEnabled, isHomeMicActive, showAudioCall, isPinLocked]);
 
@@ -3905,17 +3892,16 @@ export default function App() {
     if (res.micGranted) {
       setSecurityConfig((prev) => ({ ...prev, allPermissionsGranted: true }));
       screenKeepAlive.enable();
-      if (alwaysOnVoiceEnabled) {
-        alwaysOnRef.current?.start();
-      }
       setHomeStatusBanner(
-        'All permissions enabled — Zara hears you on Side, Lock Screen & Background!'
+        'Permissions enabled — tap the microphone button whenever you want to speak!'
       );
       audioService.speakText(
         ownerAuthRef.current.isOwnerVerified
-          ? 'جی میرے مالک! مائیک اور بیک گراؤنڈ آڈیو سسٹم آن ہو گیا ہے، اب موبائل سائیڈ پر پڑا ہو یا اسکرین لاک ہو، آپ کی آواز سنتے ہی میں فوراً جواب دوں گی!'
-          : 'جی دوست! مائیک اور بیک گراؤنڈ آڈیو سسٹم آن ہو گیا ہے!',
+          ? 'جی، مائیک اور آڈیو پرمیشنز فعال ہو گئی ہیں! جب چاہیں مائیک بٹن دبا کر بات کریں۔'
+          : 'جی دوست! مائیک اور آڈیو سسٹم آن ہو گیا ہے!',
         {
+          voiceName: normalizeToFemaleVoiceName(config.voiceName),
+          emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
           loveMode: ownerAuthRef.current.isOwnerVerified ? config.loveMode : false,
         }
       );

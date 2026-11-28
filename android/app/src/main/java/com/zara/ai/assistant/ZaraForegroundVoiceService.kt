@@ -5,9 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -27,32 +31,131 @@ class ZaraForegroundVoiceService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var mediaState: String = "stopped" // playing | paused | stopped
+    private var mediaTitle: String = "AI Assistant Voice"
+    private var mediaSubtitle: String = "Background audio ready"
+    private var pausedByTransientFocusLoss: Boolean = false
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByTransientFocusLoss = false
+                if (mediaState == "playing") {
+                    mediaState = "stopped"
+                    broadcastMediaControl("stop")
+                    startForegroundSafely()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (mediaState == "playing") {
+                    pausedByTransientFocusLoss = true
+                    mediaState = "paused"
+                    broadcastMediaControl("pause")
+                    startForegroundSafely()
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (pausedByTransientFocusLoss) {
+                    pausedByTransientFocusLoss = false
+                    mediaState = "playing"
+                    broadcastMediaControl("resume")
+                    startForegroundSafely()
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP_FOREGROUND_VOICE) {
-            ZaraBridgeContract.prefs(this).edit()
-                .putBoolean(ZaraBridgeContract.KEY_FOREGROUND_VOICE_ENABLED, false)
-                .putBoolean(ZaraBridgeContract.KEY_LEGACY_FOREGROUND_VOICE_ENABLED, false)
-                .apply()
-            isRunning = false
-            broadcastState(false)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
-            }
-            stopSelf()
+        val action = intent?.action
+
+        if (action == ACTION_STOP_FOREGROUND_VOICE) {
+            stopServiceCompletely()
             return START_NOT_STICKY
         }
 
-        // Android 14+ (API 34+) strictly requires RECORD_AUDIO runtime permission before starting FGS with microphone type
-        if (!hasPerm(Manifest.permission.RECORD_AUDIO)) {
+        if (action == ZaraBridgeContract.ACTION_MEDIA_PLAYBACK_SYNC) {
+            val nextState = intent.getStringExtra(ZaraBridgeContract.EXTRA_MEDIA_STATE) ?: "stopped"
+            val nextTitle = intent.getStringExtra(ZaraBridgeContract.EXTRA_MEDIA_TITLE)?.trim().orEmpty()
+            val nextSubtitle = intent.getStringExtra(ZaraBridgeContract.EXTRA_MEDIA_SUBTITLE)?.trim().orEmpty()
+            mediaState = when (nextState.lowercase()) {
+                "playing" -> "playing"
+                "paused" -> "paused"
+                else -> "stopped"
+            }
+            if (nextTitle.isNotEmpty()) mediaTitle = nextTitle
+            if (nextSubtitle.isNotEmpty()) mediaSubtitle = nextSubtitle
+
+            if (mediaState == "playing") {
+                requestPlaybackAudioFocus()
+            } else if (mediaState == "stopped") {
+                pausedByTransientFocusLoss = false
+                abandonPlaybackAudioFocus()
+            }
+
+            if (mediaState == "stopped" && !ZaraBridgeContract.prefs(this).getBoolean(ZaraBridgeContract.KEY_FOREGROUND_VOICE_ENABLED, false)) {
+                stopServiceCompletely()
+                return START_NOT_STICKY
+            }
+
+            if (!startForegroundSafely()) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            acquireWakeLockSafely()
+            isRunning = true
+            return START_STICKY
+        }
+
+        if (action == ZaraBridgeContract.ACTION_MEDIA_PLAY) {
+            mediaState = "playing"
+            pausedByTransientFocusLoss = false
+            requestPlaybackAudioFocus()
+            broadcastMediaControl("play")
+            startForegroundSafely()
+            return START_STICKY
+        }
+
+        if (action == ZaraBridgeContract.ACTION_MEDIA_PAUSE) {
+            mediaState = "paused"
+            pausedByTransientFocusLoss = false
+            broadcastMediaControl("pause")
+            startForegroundSafely()
+            return START_STICKY
+        }
+
+        if (action == ZaraBridgeContract.ACTION_MEDIA_RESUME) {
+            mediaState = "playing"
+            pausedByTransientFocusLoss = false
+            requestPlaybackAudioFocus()
+            broadcastMediaControl("resume")
+            startForegroundSafely()
+            return START_STICKY
+        }
+
+        if (action == ZaraBridgeContract.ACTION_MEDIA_STOP) {
+            mediaState = "stopped"
+            pausedByTransientFocusLoss = false
+            abandonPlaybackAudioFocus()
+            broadcastMediaControl("stop")
+            if (!ZaraBridgeContract.prefs(this).getBoolean(ZaraBridgeContract.KEY_FOREGROUND_VOICE_ENABLED, false)) {
+                stopServiceCompletely()
+                return START_NOT_STICKY
+            }
+            startForegroundSafely()
+            return START_STICKY
+        }
+
+        // Standard foreground voice listening requires RECORD_AUDIO
+        if (!hasPerm(Manifest.permission.RECORD_AUDIO) && mediaState == "stopped") {
             isRunning = false
             broadcastState(false)
             stopSelf()
@@ -72,11 +175,76 @@ class ZaraForegroundVoiceService : Service() {
         return START_STICKY
     }
 
+    private fun stopServiceCompletely() {
+        ZaraBridgeContract.prefs(this).edit()
+            .putBoolean(ZaraBridgeContract.KEY_FOREGROUND_VOICE_ENABLED, false)
+            .putBoolean(ZaraBridgeContract.KEY_LEGACY_FOREGROUND_VOICE_ENABLED, false)
+            .apply()
+        abandonPlaybackAudioFocus()
+        isRunning = false
+        mediaState = "stopped"
+        broadcastState(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        stopSelf()
+    }
+
+    private fun requestPlaybackAudioFocus() {
+        val mgr = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+                    .also { audioFocusRequest = it }
+                mgr.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                mgr.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun abandonPlaybackAudioFocus() {
+        val mgr = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { mgr.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                mgr.abandonAudioFocus(audioFocusListener)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun broadcastMediaControl(action: String) {
+        try {
+            val ctrlIntent = Intent(ZaraBridgeContract.ACTION_MEDIA_CONTROL).apply {
+                setPackage(packageName)
+                putExtra(ZaraBridgeContract.EXTRA_MEDIA_ACTION, action)
+            }
+            sendBroadcast(ctrlIntent)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun acquireWakeLockSafely() {
         try {
             if (wakeLock?.isHeld == true) return
             val pm = getSystemService(POWER_SERVICE) as? PowerManager
-            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZaraAI::ForegroundVoiceLock")?.apply {
+            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AIAssistant::ForegroundAudioLock")?.apply {
                 setReferenceCounted(false)
                 acquire(6 * 60 * 60 * 1000L)
             }
@@ -100,14 +268,28 @@ class ZaraForegroundVoiceService : Service() {
             val manager = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                getString(R.string.voice_service_channel_name),
+                "AI Assistant Voice & Audio",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps Zara Voice Assistant active in background when switching between WhatsApp, YouTube, or Chrome."
+                description = "Keeps AI Assistant voice playback active when minimized or screen is locked."
                 setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
             }
             manager?.createNotificationChannel(channel)
         }
+    }
+
+    private fun buildServicePendingIntent(reqCode: Int, action: String): PendingIntent {
+        val intent = Intent(this, ZaraForegroundVoiceService::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getService(
+            this,
+            reqCode,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
     }
 
     private fun startForegroundSafely(): Boolean {
@@ -121,45 +303,64 @@ class ZaraForegroundVoiceService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val stopIntent = Intent(this, ZaraForegroundVoiceService::class.java).apply {
-            action = ACTION_STOP_FOREGROUND_VOICE
-        }
-        val stopPending = PendingIntent.getService(
-            this,
-            101,
-            stopIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val playPending = buildServicePendingIntent(101, ZaraBridgeContract.ACTION_MEDIA_PLAY)
+        val pausePending = buildServicePendingIntent(102, ZaraBridgeContract.ACTION_MEDIA_PAUSE)
+        val resumePending = buildServicePendingIntent(103, ZaraBridgeContract.ACTION_MEDIA_RESUME)
+        val stopMediaPending = buildServicePendingIntent(104, ZaraBridgeContract.ACTION_MEDIA_STOP)
 
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Zara AI Voice Listening Active")
-            .setContentText("Background microphone active across apps. Tap Open or Turn OFF.")
+        val displayTitle = when (mediaState) {
+            "playing" -> mediaTitle.ifBlank { "AI Assistant Speaking" }
+            "paused" -> "AI Assistant Paused"
+            else -> "AI Assistant Voice Ready"
+        }
+
+        val displaySubtitle = when (mediaState) {
+            "playing" -> mediaSubtitle.ifBlank { "Playing female emotional voice in background" }
+            "paused" -> "Tap Resume to continue playback"
+            else -> "Tap Play or Stop background assistant"
+        }
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(displayTitle)
+            .setContentText(displaySubtitle)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
+            .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setContentIntent(openPending)
-            .addAction(0, "Open Zara", openPending)
-            .addAction(0, "Turn OFF", stopPending)
-            .build()
+
+        when (mediaState) {
+            "playing" -> {
+                builder.addAction(0, "Pause", pausePending)
+                builder.addAction(0, "Stop", stopMediaPending)
+            }
+            "paused" -> {
+                builder.addAction(0, "Resume", resumePending)
+                builder.addAction(0, "Stop", stopMediaPending)
+            }
+            else -> {
+                builder.addAction(0, "Play", playPending)
+                builder.addAction(0, "Stop", stopMediaPending)
+            }
+        }
+
+        val notification = builder.build()
 
         return try {
+            val fgMicEnabled = ZaraBridgeContract.prefs(this).getBoolean(ZaraBridgeContract.KEY_FOREGROUND_VOICE_ENABLED, false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                var types = 0
-                if (hasPerm(Manifest.permission.RECORD_AUDIO)) {
+                var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                if (fgMicEnabled && hasPerm(Manifest.permission.RECORD_AUDIO)) {
                     types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 }
-                if (hasPerm(Manifest.permission.CAMERA)) {
-                    types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-                }
-                if (hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) || hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                    types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                }
-                if (types == 0) return false
                 startForeground(NOTIFICATION_ID, notification, types)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                if (!hasPerm(Manifest.permission.RECORD_AUDIO)) return false
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                if (fgMicEnabled && hasPerm(Manifest.permission.RECORD_AUDIO)) {
+                    types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
+                startForeground(NOTIFICATION_ID, notification, types)
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
@@ -174,6 +375,7 @@ class ZaraForegroundVoiceService : Service() {
     }
 
     override fun onDestroy() {
+        abandonPlaybackAudioFocus()
         isRunning = false
         broadcastState(false)
         try {

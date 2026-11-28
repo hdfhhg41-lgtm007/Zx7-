@@ -105,63 +105,75 @@ export type ZaraVoiceGender = 'female' | 'male';
 
 export type ZaraVoiceName = 'Zephyr' | 'Kore' | 'Aoede' | 'Fenrir' | 'Charon' | 'Orus';
 
+export type EmotionalVoiceStyle =
+  | 'happy'
+  | 'laughing'
+  | 'angry'
+  | 'fighting'
+  | 'jealous'
+  | 'sad'
+  | 'crying'
+  | 'loving'
+  | 'caring'
+  | 'excited'
+  | 'surprised'
+  | 'curious'
+  | 'whispering'
+  | 'calm';
+
+export interface CustomVoiceStatus {
+  configured: boolean;
+  enabled: boolean;
+  voiceIdPreview: string | null;
+  displayName: string;
+  languageCode: string;
+  source: 'env' | 'replicated' | 'manual' | 'none';
+  createdAtIso?: string;
+  expireTime?: string;
+}
+
 export interface ZaraVoiceProfile {
   id: ZaraVoiceName;
-  gender: ZaraVoiceGender;
+  gender: 'female';
   label: string;
   urduLabel: string;
   style: string;
 }
 
+// Consistent natural human-like female voice identity across Hindi, Urdu, and English
 export const ZARA_VOICE_PROFILES: ZaraVoiceProfile[] = [
   {
     id: 'Zephyr',
     gender: 'female',
-    label: 'Zara · Soft & Caring (Female)',
-    urduLabel: 'نرم اور اپنائیت بھری پاکستانی لڑکی کی آواز',
-    style: 'Warm, caring Pakistani female voice',
+    label: 'Primary · Natural Female (Warm & Expressive)',
+    urduLabel: 'قدرتی اور نرم زنانہ آواز (ہندی، اردو، انگریزی)',
+    style: 'Natural human-like female AI voice',
   },
   {
     id: 'Kore',
     gender: 'female',
-    label: 'Hina · Lively & Expressive (Female)',
-    urduLabel: 'شوخ، واضح اور پرجوش لڑکی کی آواز',
-    style: 'Lively, articulate Pakistani female voice',
+    label: 'Lively · Bright Female (Clear & Energetic)',
+    urduLabel: 'واضح اور پرجوش زنانہ آواز',
+    style: 'Expressive articulate female voice',
   },
   {
     id: 'Aoede',
     gender: 'female',
-    label: 'Noor · Calm & Melodic (Female)',
-    urduLabel: 'پرسکون اور سریلی آواز',
-    style: 'Smooth melodic female voice',
-  },
-  {
-    id: 'Fenrir',
-    gender: 'male',
-    label: 'Aryan · Deep & Confident (Male)',
-    urduLabel: 'باوقار اور گہری پاکستانی مردانہ آواز',
-    style: 'Deep, warm Pakistani male voice',
-  },
-  {
-    id: 'Charon',
-    gender: 'male',
-    label: 'Zain · Calm & Gentle (Male)',
-    urduLabel: 'نرم اور مطمئن مردانہ آواز',
-    style: 'Steady calm Pakistani male voice',
-  },
-  {
-    id: 'Orus',
-    gender: 'male',
-    label: 'Hamza · Expressive & Warm (Male)',
-    urduLabel: 'پرجوش اور واضح مردانہ آواز',
-    style: 'Rich expressive male voice',
+    label: 'Calm · Melodic Female (Smooth & Gentle)',
+    urduLabel: 'پرسکون اور سریلی زنانہ آواز',
+    style: 'Smooth gentle female voice',
   },
 ];
 
-export function getVoiceGenderFromName(voiceName?: string): ZaraVoiceGender {
-  return voiceName === 'Fenrir' || voiceName === 'Charon' || voiceName === 'Orus'
-    ? 'male'
-    : 'female';
+export function normalizeToFemaleVoiceName(voiceName?: string): ZaraVoiceName {
+  if (voiceName === 'Kore' || voiceName === 'Aoede' || voiceName === 'Zephyr') {
+    return voiceName;
+  }
+  return 'Zephyr';
+}
+
+export function getVoiceGenderFromName(_voiceName?: string): ZaraVoiceGender {
+  return 'female';
 }
 
 export type ZaraEmotionMode =
@@ -281,6 +293,7 @@ export interface PersonalityConfig {
   userNickname: string;
   wakeWordEnabled: boolean;
   autoSpeak: boolean;
+  emotionalVoiceEnabled?: boolean;
   activeAssistantId?: AiAssistantId;
   preferredReplyLanguage?: Language;
   proactiveSelfTalkEnabled?: boolean;

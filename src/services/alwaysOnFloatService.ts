@@ -113,8 +113,8 @@ class ScreenOnOffKeepAliveManager {
     try {
       const ms = navigator.mediaSession;
       audioService.updateLockScreenMetadata(
-        'Zara Voice Commander Active',
-        'Listening on Side / Lock Screen / Background'
+        'AI Assistant Voice Active',
+        'Background & Lock-Screen Audio Ready'
       );
 
       const resumeAll = () => {
@@ -153,6 +153,7 @@ const NOISE_FILLER_REGEX =
 export class AlwaysOnVoiceListener {
   private running = false;
   private paused = false;
+  private manuallyStopped = false;
   private startPromise: Promise<boolean> | null = null;
   private commandInFlight = false;
   private commandInFlightSince = 0;
@@ -207,7 +208,6 @@ export class AlwaysOnVoiceListener {
     this.cb = callbacks;
     this.language = language;
 
-    // Immediately clear buffered audio whenever Zara starts or stops speaking, and wake mic right after TTS ends!
     this.unsubSpeaking = audioService.subscribeSpeaking((speaking) => {
       this.pendingInterim = '';
       this.accumulatedFinal = '';
@@ -221,50 +221,43 @@ export class AlwaysOnVoiceListener {
         this.settleTimer = null;
       }
       this.cb.onInterimText('');
-      if (!speaking && this.running && !this.paused) {
-        this.resumeAudioPipelineIfSuspended();
+      if (!speaking && this.running && !this.paused && !this.manuallyStopped) {
         const hasLive = this.vadStream
           ?.getAudioTracks()
           .some((t) => t.readyState === 'live' && t.enabled);
-        if (!hasLive) {
-          this.ensureWarmVadStream().catch(() => {});
+        if (hasLive) {
+          this.resumeAudioPipelineIfSuspended();
         }
       }
     });
 
     if (typeof document !== 'undefined') {
       const wakeHandler = () => {
-        if (!this.running || this.paused) return;
-        this.resumeAudioPipelineIfSuspended();
+        if (!this.running || this.paused || this.manuallyStopped) return;
+        const hasLive = this.vadStream
+          ?.getAudioTracks()
+          .some((t) => t.readyState === 'live' && t.enabled);
+        if (hasLive) {
+          this.resumeAudioPipelineIfSuspended();
+        }
       };
 
       document.addEventListener('visibilitychange', () => {
-        if (!this.running || this.paused) return;
+        if (!this.running || this.paused || this.manuallyStopped) return;
 
         if (document.visibilityState === 'hidden') {
-          // Screen Locked or App Minimized -> pause Web SpeechRecognition (which Chrome kills in background)
-          // while our AudioWorklet + Zero-Touch MediaRecorder + MediaStreamDestination continues listening seamlessly!
           this.stopRecognitionInstance();
           this.resumeAudioPipelineIfSuspended();
           this.ensureZeroTouchRecorderIfNeeded();
         } else {
           this.resumeAudioPipelineIfSuspended();
-          if (!this.recognition) {
-            this.scheduleRecognitionRestart(300);
-          }
         }
       });
 
       if (typeof window !== 'undefined') {
         window.addEventListener('focus', wakeHandler);
         window.addEventListener('pageshow', wakeHandler);
-        window.addEventListener('online', () => {
-          if (!this.running || this.paused) return;
-          this.resumeAudioPipelineIfSuspended();
-          if (!this.speechRecActive) {
-            this.scheduleRecognitionRestart(400);
-          }
-        });
+        window.addEventListener('online', wakeHandler);
       }
     }
   }
@@ -479,13 +472,12 @@ export class AlwaysOnVoiceListener {
       this.settleTimer = null;
     }
     this.cb.onInterimText('');
-    if (this.running) {
-      this.resumeAudioPipelineIfSuspended();
+    if (this.running && !this.manuallyStopped) {
       const hasLive = this.vadStream
         ?.getAudioTracks()
         .some((t) => t.readyState === 'live' && t.enabled);
-      if (!hasLive) {
-        this.ensureWarmVadStream().catch(() => {});
+      if (hasLive) {
+        this.resumeAudioPipelineIfSuspended();
       }
     }
   }
@@ -604,6 +596,7 @@ export class AlwaysOnVoiceListener {
     }
 
     const run = async (): Promise<boolean> => {
+      this.manuallyStopped = false;
       if (this.running) {
         this.paused = false;
         this.resumeAudioPipelineIfSuspended();
@@ -671,10 +664,10 @@ export class AlwaysOnVoiceListener {
   private startHealthWatchdog() {
     if (this.healthTimer || typeof window === 'undefined') return;
     this.healthTimer = window.setInterval(() => {
-      if (!this.running || this.paused) return;
+      if (!this.running || this.paused || this.manuallyStopped) return;
 
       const now = Date.now();
-      // Auto-clear stuck command mutex ONLY if Zara is NOT speaking and network hung > 58s
+      // Auto-clear stuck command mutex ONLY if assistant is NOT speaking and network hung > 58s
       if (
         this.commandInFlight &&
         this.commandInFlightSince > 0 &&
@@ -687,38 +680,18 @@ export class AlwaysOnVoiceListener {
         this.cb.onVoiceError?.('Voice request timed out — ready for your next sentence.');
       }
 
-      this.resumeAudioPipelineIfSuspended();
-
-      // Re-acquire microphone automatically if OS briefly interrupted the track (e.g. incoming GSM ring)
       const tracks = this.vadStream?.getAudioTracks() || [];
       const hasLiveTrack = tracks.some((t) => t.readyState === 'live' && t.enabled && !t.muted);
-      if (!hasLiveTrack && !this.vadBusy) {
+      if (!hasLiveTrack && !this.vadBusy && !this.speechRecActive) {
+        this.stop();
         if (now - this.lastDeadMicWarnAt > 8000) {
           this.lastDeadMicWarnAt = now;
-          this.cb.onVoiceError?.('Microphone disconnected or muted — reconnecting mic...');
+          this.cb.onVoiceError?.('Microphone stopped. Tap the mic button to start listening.');
         }
-        this.ensureWarmVadStream().then((ready) => {
-          if (ready) {
-            this.cb.onStateChange(true);
-            this.ensureZeroTouchRecorderIfNeeded();
-          }
-        });
       } else {
-        const refTime = this.lastWorkletChunkAt || this.startedAt;
-        if (refTime > 0 && now - refTime > 3200 && !this.zeroTouchRecorder && !this.speechRecActive) {
-          this.ensureZeroTouchRecorderIfNeeded();
-          if (now - this.lastDeadMicWarnAt > 9000) {
-            this.lastDeadMicWarnAt = now;
-            this.cb.onVoiceError?.(
-              'Microphone audio stream paused by browser — attempting automatic recovery.'
-            );
-            this.ensureWarmVadStream().catch(() => {});
-          }
-        } else {
-          this.ensureZeroTouchRecorderIfNeeded();
-        }
+        this.resumeAudioPipelineIfSuspended();
       }
-    }, 1800);
+    }, 2500);
   }
 
   private shouldUseBrowserSpeechRec(): boolean {
@@ -866,7 +839,7 @@ export class AlwaysOnVoiceListener {
         if (liveCombined && liveCombined.length >= 2) {
           this.cb.onInterimText(liveCombined);
 
-          const settleDelayMs = liveCombined.split(/\s+/).length <= 2 ? 2800 : 2400;
+          const settleDelayMs = liveCombined.split(/\s+/).length <= 2 ? 1150 : 950;
           this.settleTimer = window.setTimeout(() => {
             if (!this.running || this.paused || this.commandInFlight || this.isInEchoShieldWindow()) {
               return;
@@ -892,15 +865,13 @@ export class AlwaysOnVoiceListener {
             this.running = false;
             this.cb.onStateChange(false);
             this.cb.onPermissionError?.(
-              'Allow Microphone permission once so Zara hears you on Side, Lock Screen & Background!'
+              'Allow Microphone permission once so the assistant can listen when you tap Mic.'
             );
           }
           return;
         }
         if (errCode === 'network' || errCode === 'no-speech' || errCode === 'audio-capture' || errCode === 'aborted') {
           this.stopRecognitionInstance();
-          this.ensureZeroTouchRecorderIfNeeded();
-          this.scheduleRecognitionRestart(errCode === 'network' ? 2500 : 750);
         }
       };
 
@@ -924,16 +895,6 @@ export class AlwaysOnVoiceListener {
           this.isMeaningfulHumanSpeech(leftover)
         ) {
           this.dispatchCommandLocked(leftover);
-        }
-        if (
-          this.running &&
-          !this.paused &&
-          typeof document !== 'undefined' &&
-          document.visibilityState === 'visible'
-        ) {
-          this.scheduleRecognitionRestart(350);
-        } else if (this.running && !this.paused) {
-          this.ensureZeroTouchRecorderIfNeeded();
         }
       };
 
@@ -993,8 +954,8 @@ export class AlwaysOnVoiceListener {
       }
       tracks[0].onended = () => {
         if (!this.running || this.paused) return;
-        this.cb.onVoiceError?.('Microphone disconnected — attempting to reconnect...');
-        this.ensureWarmVadStream().catch(() => {});
+        this.stop();
+        this.cb.onVoiceError?.('Microphone disconnected — tap microphone button to start again.');
       };
       tracks[0].onmute = () => {
         if (!this.running || this.paused) return;
@@ -1104,7 +1065,7 @@ export class AlwaysOnVoiceListener {
         } else {
           this.vadFrames = Math.max(0, this.vadFrames - 1);
           const spokenSoFarMs = now - this.vadStartAt;
-          const settleSilenceMs = spokenSoFarMs < 2500 ? 2400 : 2800;
+          const settleSilenceMs = spokenSoFarMs < 2000 ? 1000 : 1200;
           if (
             this.vadSpeaking &&
             (now - this.vadLastVoice >= settleSilenceMs || spokenSoFarMs >= 45000)
@@ -1134,7 +1095,7 @@ export class AlwaysOnVoiceListener {
                 if (Date.now() - this.lastWavDispatchedAt < 320) return;
 
                 if (!isScreenHidden) {
-                  this.cb.onInterimText('📡 Sending voice to Zara...');
+                  this.cb.onInterimText('📡 Processing voice...');
                 }
                 const normalized = normalizeQuietPcm16(recorded);
                 const wav = encodePcm16ChunksToWavBase64(normalized, 16000);
@@ -1323,6 +1284,7 @@ export class AlwaysOnVoiceListener {
   }
 
   stop() {
+    this.manuallyStopped = true;
     this.running = false;
     this.paused = false;
     this.commandInFlight = false;
@@ -1359,7 +1321,7 @@ class FloatingCirclePiPManager {
     isListening: true,
     isSpeaking: false,
     micVol: 0,
-    subtitle: 'Zara Active',
+    subtitle: 'AI Assistant Active',
   };
   private listeners = new Set<(floating: boolean) => void>();
 
@@ -1470,19 +1432,19 @@ class FloatingCirclePiPManager {
         ctx.font = '800 19px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('ZARA', cx, cy - 5);
+        ctx.fillText('AI VOICE', cx, cy - 5);
 
         ctx.fillStyle = this.state.isSpeaking ? '#fbcfe8' : '#6ee7b7';
         ctx.font = '700 10px system-ui, sans-serif';
         ctx.fillText(
-          this.state.isSpeaking ? 'SPEAKING' : this.state.isListening ? '24/7 VOICE ON' : 'PAUSED',
+          this.state.isSpeaking ? 'SPEAKING' : this.state.isListening ? 'VOICE ON' : 'PAUSED',
           cx,
           cy + 14
         );
 
         ctx.fillStyle = '#cbd5e1';
         ctx.font = '600 11px system-ui, sans-serif';
-        ctx.fillText((this.state.subtitle || 'Zara Ready').slice(0, 26), cx, h - 18);
+        ctx.fillText((this.state.subtitle || 'AI Assistant Ready').slice(0, 26), cx, h - 18);
       }
 
       this.animId = window.requestAnimationFrame(render);

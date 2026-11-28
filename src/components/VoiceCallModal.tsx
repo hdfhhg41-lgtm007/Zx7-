@@ -47,6 +47,7 @@ import {
   VisionMode,
   ZaraVoiceName,
   ZARA_VOICE_PROFILES,
+  normalizeToFemaleVoiceName,
 } from '../types';
 
 interface VoiceCallModalProps {
@@ -321,7 +322,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         audioService.speakText(zaraCaption, {
           language,
           rate: config.voiceSpeed,
-          voiceName: config.voiceName || 'Zephyr',
+          voiceName: normalizeToFemaleVoiceName(config.voiceName),
+          emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
           loveMode: config.loveMode,
           emotionMode: config.emotionMode || 'apnapan',
         });
@@ -330,17 +332,17 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   };
 
   const handleEndCall = () => {
-    audioService.playChime('call_end');
     controllerRef.current?.stop();
     controllerRef.current = null;
     onClose();
   };
 
   const handleSwitchVoice = () => {
-    audioService.playChime('tap');
-    const idx = ZARA_VOICE_PROFILES.findIndex((v) => v.id === config.voiceName);
-    const next = ZARA_VOICE_PROFILES[(idx + 1) % ZARA_VOICE_PROFILES.length];
-    onUpdateConfig({ voiceName: next.id as ZaraVoiceName, voiceGender: next.gender });
+    const femaleProfiles = ZARA_VOICE_PROFILES.filter((v) => v.gender === 'female');
+    const currentId = normalizeToFemaleVoiceName(config.voiceName);
+    const idx = femaleProfiles.findIndex((v) => v.id === currentId);
+    const next = femaleProfiles[(idx + 1) % femaleProfiles.length];
+    onUpdateConfig({ voiceName: next.id as ZaraVoiceName, voiceGender: 'female' });
   };
 
   const handleToggleCameraInCall = async () => {
@@ -895,7 +897,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           <div className="relative z-30 mb-3 p-3 rounded-3xl bg-[#1a093c]/95 backdrop-blur-xl border border-purple-300/35 shadow-2xl space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-purple-100">
-                Zara Voice &amp; Speaker Test
+                AI Assistant Female Voice &amp; Speaker Test
               </span>
               <button
                 type="button"
@@ -907,18 +909,17 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
               </button>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
-              {ZARA_VOICE_PROFILES.map((v) => {
-                const active = (config.voiceName || 'Zephyr') === v.id;
+              {ZARA_VOICE_PROFILES.filter((v) => v.gender === 'female').map((v) => {
+                const active = normalizeToFemaleVoiceName(config.voiceName) === v.id;
                 return (
                   <button
                     key={v.id}
                     type="button"
                     onClick={() => {
                       audioService.unlock();
-                      audioService.playChime('tap');
                       onUpdateConfig({
                         voiceName: v.id as ZaraVoiceName,
-                        voiceGender: v.gender,
+                        voiceGender: 'female',
                       });
                     }}
                     className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border text-left cursor-pointer ${
@@ -940,14 +941,15 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                 setVoiceTestStatus('Testing speaker output...');
                 const res = await audioService.testZaraVoice(
                   language,
-                  (config.voiceName as ZaraVoiceName) || 'Zephyr'
+                  normalizeToFemaleVoiceName(config.voiceName),
+                  config.emotionalVoiceEnabled !== false
                 );
                 setVoiceTestStatus(res.detail);
               }}
               className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Volume2 className="w-4 h-4" />
-              <span>Test Zara Speaker Output</span>
+              <span>Test Speaker Output</span>
             </button>
             {voiceTestStatus && (
               <p className="text-[11px] text-emerald-200 text-center">{voiceTestStatus}</p>

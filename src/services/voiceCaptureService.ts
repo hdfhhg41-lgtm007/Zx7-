@@ -13,7 +13,7 @@ import {
 } from './ownerAuthService';
 import { isAppOnline, runOfflineZaraBrain } from './offlineBrainService';
 import { resolveNativeWsUrl } from './nativeApiBridge';
-import { ChatMessage, Language, PersonalityConfig } from '../types';
+import { ChatMessage, Language, PersonalityConfig, normalizeToFemaleVoiceName } from '../types';
 
 const WORKLET_CODE = `
 class PcmCaptureProcessor extends AudioWorkletProcessor {
@@ -335,6 +335,7 @@ export class DirectMicSession {
   private lastVoiceAt = 0;
   private startedAt = 0;
   private noiseFloor = 0.85;
+  private pausedWakeWord = false;
 
   async start(callbacks: {
     onVolume: (vol: number) => void;
@@ -343,7 +344,14 @@ export class DirectMicSession {
   }): Promise<boolean> {
     this.stopAndDiscard();
     try {
-      window.ZaraAndroidBridge?.pauseWakeWordTemporarily?.();
+      try {
+        const wakeStatusRaw = window.ZaraAndroidBridge?.getWakeWordStatus?.();
+        const wakeRunning = wakeStatusRaw ? Boolean(JSON.parse(wakeStatusRaw)?.enabled) : false;
+        if (wakeRunning) {
+          window.ZaraAndroidBridge?.pauseWakeWordTemporarily?.();
+          this.pausedWakeWord = true;
+        }
+      } catch {}
       window.ZaraAndroidBridge?.ensureSpeakerAudioRoute?.();
       const stream = await acquireMicrophoneStreamSafe();
       const tracks = stream.getAudioTracks();
@@ -422,7 +430,7 @@ export class DirectMicSession {
           } else if (this.hasSpoken) {
             this.speechFrames = Math.max(0, this.speechFrames - 1);
             const speechDurationMs = now - this.speechStart;
-            const settleSilenceMs = speechDurationMs < 2500 ? 2400 : 2800;
+            const settleSilenceMs = speechDurationMs < 2000 ? 950 : 1150;
             if (now - this.lastVoiceAt >= settleSilenceMs || speechDurationMs >= 45000) {
               const wav = this.finishAndGetWav();
               if (wav) {
@@ -431,9 +439,9 @@ export class DirectMicSession {
                 callbacks.onError('Voice recording was too brief. Please try speaking again.');
               }
             }
-          } else if (now - this.startedAt >= 15000) {
+          } else if (now - this.startedAt >= 18000) {
             this.stopAndDiscard();
-            callbacks.onError('No voice detected. Check microphone and speak clearly.');
+            callbacks.onError('No voice detected. Tap microphone when ready to speak.');
           }
         },
         (stallMsg) => {
@@ -481,7 +489,10 @@ export class DirectMicSession {
       this.stream = null;
     }
     try {
-      window.ZaraAndroidBridge?.resumeWakeWord?.();
+      if (this.pausedWakeWord) {
+        this.pausedWakeWord = false;
+        window.ZaraAndroidBridge?.resumeWakeWord?.();
+      }
       window.ZaraAndroidBridge?.ensureSpeakerAudioRoute?.();
     } catch {}
   }
@@ -536,6 +547,7 @@ export class LivePhoneCallController {
   private history: ChatMessage[];
   private memoryDigest: string;
   private cb: LiveCallCallbacks;
+  private pausedWakeWord = false;
 
   constructor(
     config: PersonalityConfig,
@@ -582,7 +594,12 @@ export class LivePhoneCallController {
     this.cb.onStatusChange('connecting');
     audioService.unlock();
     try {
-      window.ZaraAndroidBridge?.pauseWakeWordTemporarily?.();
+      const wakeStatusRaw = window.ZaraAndroidBridge?.getWakeWordStatus?.();
+      const wakeRunning = wakeStatusRaw ? Boolean(JSON.parse(wakeStatusRaw)?.enabled) : false;
+      if (wakeRunning) {
+        window.ZaraAndroidBridge?.pauseWakeWordTemporarily?.();
+        this.pausedWakeWord = true;
+      }
       window.ZaraAndroidBridge?.ensureSpeakerAudioRoute?.();
     } catch {}
 
@@ -744,7 +761,7 @@ export class LivePhoneCallController {
         if (this.isRunning && !this.useFallbackMode && !this.liveSetupReady) {
           this.switchToSteadyFallback(true);
         }
-      }, 3000);
+      }, 1500);
 
       ws.onopen = async () => {
         if (!this.isRunning) {
@@ -771,7 +788,8 @@ export class LivePhoneCallController {
             romanceIntensity: isOwnerVerified ? this.config.romanceIntensity : 'calm',
             unfilteredBoldTalk: isOwnerVerified ? (this.config.unfilteredBoldTalk ?? true) : false,
             userNickname: isOwnerVerified ? this.config.userNickname : 'Friend',
-            voiceName: this.config.voiceName || 'Zephyr',
+            voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
+            emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
             emotionMode: isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
             memoryDigest: isOwnerVerified ? this.memoryDigest : '',
           })
@@ -897,7 +915,8 @@ export class LivePhoneCallController {
       audioService.speakText(greetingText, {
         language: this.language,
         rate: this.config.voiceSpeed,
-        voiceName: this.config.voiceName || 'Zephyr',
+        voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
+        emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
         loveMode: snap.isOwnerVerified ? this.config.loveMode : false,
         emotionMode: snap.isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
       }).catch(() => {});
@@ -939,7 +958,7 @@ export class LivePhoneCallController {
       this.vadSpeechFrames = Math.max(0, this.vadSpeechFrames - 1);
       if (this.vadHasSpoken) {
         const spokenSoFarMs = now - this.vadSpeechStart;
-        const settleSilenceMs = spokenSoFarMs < 2500 ? 2400 : 2800;
+        const settleSilenceMs = spokenSoFarMs < 2000 ? 1000 : 1200;
         if (now - this.vadLastVoiceTime >= settleSilenceMs || spokenSoFarMs >= 45000) {
           const utterance = this.activeUtteranceChunks.slice();
           this.activeUtteranceChunks = [];
@@ -1051,7 +1070,8 @@ export class LivePhoneCallController {
             emotionMode: isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
             unfilteredBoldTalk: isOwnerVerified ? (this.config.unfilteredBoldTalk ?? true) : false,
             userNickname: isOwnerVerified ? this.config.userNickname : 'Friend',
-            voiceName: this.config.voiceName || 'Zephyr',
+            voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
+            emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
             memoryDigest: isOwnerVerified ? this.memoryDigest : '',
             brainMode: this.config.brainMode || 'auto',
             ttsEngine: this.config.ttsEngine || 'hunter_tts_ultra_premium',
@@ -1096,11 +1116,14 @@ export class LivePhoneCallController {
           await audioService.speakText(data.zaraReply, {
             language: this.language,
             rate: this.config.voiceSpeed,
-            voiceName: this.config.voiceName || 'Zephyr',
+            voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
+            emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
             loveMode: isOwnerVerified ? this.config.loveMode : false,
             romanceIntensity: isOwnerVerified ? this.config.romanceIntensity : 'calm',
             emotionMode: isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
             base64Audio: data.audio,
+            audioMimeType: data.audioMimeType,
+            userText: data.userTranscription || payload.spokenText,
           });
         }
       } else {
@@ -1108,7 +1131,7 @@ export class LivePhoneCallController {
       }
     } catch (err: any) {
       if (!this.isRunning || this.fallbackTurnToken !== myToken || err?.name === 'AbortError') return;
-      const fallbackUserText = payload.spokenText || 'Zara offline voice command';
+      const fallbackUserText = payload.spokenText || 'offline voice command';
       const offlineRes = await runOfflineZaraBrain({
         userText: fallbackUserText,
         language: this.language,
@@ -1126,10 +1149,12 @@ export class LivePhoneCallController {
       await audioService.speakText(offlineRes.replyText, {
         language: this.language,
         rate: this.config.voiceSpeed,
-        voiceName: this.config.voiceName || 'Zephyr',
+        voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
+        emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
         loveMode: isOwnerVerified ? this.config.loveMode : false,
         romanceIntensity: isOwnerVerified ? this.config.romanceIntensity : 'calm',
         emotionMode: isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
+        userText: payload.spokenText,
       });
     } finally {
       if (this.fallbackAbortController === abortCtrl) {
@@ -1171,8 +1196,192 @@ export class LivePhoneCallController {
     }
 
     try {
-      window.ZaraAndroidBridge?.resumeWakeWord?.();
+      if (this.pausedWakeWord) {
+        this.pausedWakeWord = false;
+        window.ZaraAndroidBridge?.resumeWakeWord?.();
+      }
       window.ZaraAndroidBridge?.ensureSpeakerAudioRoute?.();
     } catch {}
   }
 }
+
+export async function convertAudioBlobTo24kMonoWavBase64(
+  blob: Blob,
+  maxSeconds = 28
+): Promise<{ base64: string; mimeType: 'audio/wav'; durationSec: number }> {
+  const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+  if (!AudioCtx) {
+    throw new Error('AudioContext is not supported in this browser.');
+  }
+
+  const arrayBuffer = await blob.arrayBuffer();
+  const decodeCtx = new AudioCtx();
+  let decoded: AudioBuffer;
+  try {
+    decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+  } catch {
+    throw new Error('Could not decode audio file. Please use WAV, MP3, M4A, or WebM.');
+  } finally {
+    try {
+      await decodeCtx.close();
+    } catch {}
+  }
+
+  if (!decoded || decoded.duration < 0.6) {
+    throw new Error('Audio clip is too short. Please record or upload at least 1–2 seconds of clear speech.');
+  }
+
+  const targetDuration = Math.min(decoded.duration, Math.max(1, maxSeconds));
+  const targetSampleRate = 24000;
+  const targetLength = Math.max(1, Math.round(targetDuration * targetSampleRate));
+
+  const OfflineCtx =
+    window.OfflineAudioContext || (window as any).webkitOfflineAudioContext;
+  let monoSamples: Float32Array;
+
+  if (OfflineCtx) {
+    const offlineCtx = new OfflineCtx(1, targetLength, targetSampleRate);
+    const source = offlineCtx.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offlineCtx.destination);
+    source.start(0, 0, targetDuration);
+    const rendered = await offlineCtx.startRendering();
+    monoSamples = rendered.getChannelData(0);
+  } else {
+    const channelData = decoded.getChannelData(0);
+    const ratio = decoded.sampleRate / targetSampleRate;
+    monoSamples = new Float32Array(targetLength);
+    for (let i = 0; i < targetLength; i++) {
+      const idx = Math.min(channelData.length - 1, Math.floor(i * ratio));
+      monoSamples[i] = channelData[idx] || 0;
+    }
+  }
+
+  const pcm16 = new Int16Array(monoSamples.length);
+  for (let i = 0; i < monoSamples.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, monoSamples[i]));
+    pcm16[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+  }
+
+  const base64 = encodePcm16ChunksToWavBase64([pcm16], targetSampleRate);
+  return {
+    base64,
+    mimeType: 'audio/wav',
+    durationSec: Number(targetDuration.toFixed(2)),
+  };
+}
+
+export interface ShortClipRecorderSession {
+  stopAndGetBlob: () => Promise<Blob>;
+  cancel: () => void;
+}
+
+export async function startShortWavMicRecorder(options?: {
+  maxSeconds?: number;
+  onElapsedSec?: (sec: number) => void;
+  onAutoStopped?: (blob: Blob) => void;
+}): Promise<ShortClipRecorderSession> {
+  if (typeof MediaRecorder === 'undefined') {
+    throw new Error('Microphone recording is not supported in this browser; please upload an audio file instead.');
+  }
+
+  const stream = await acquireMicrophoneStreamSafe();
+  const maxSeconds = Math.max(3, Math.min(30, options?.maxSeconds ?? 28));
+  const chunks: BlobPart[] = [];
+  const preferredMime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) => {
+    try {
+      return MediaRecorder.isTypeSupported(m);
+    } catch {
+      return false;
+    }
+  });
+
+  const recorder = preferredMime
+    ? new MediaRecorder(stream, { mimeType: preferredMime })
+    : new MediaRecorder(stream);
+
+  let stopped = false;
+  let cancelled = false;
+  let timerId: number | null = null;
+  const startedAt = Date.now();
+  let resolveBlobPromise: ((blob: Blob) => void) | null = null;
+  let rejectBlobPromise: ((err: Error) => void) | null = null;
+
+  const stopTracks = () => {
+    if (timerId !== null) {
+      window.clearInterval(timerId);
+      timerId = null;
+    }
+    try {
+      stream.getTracks().forEach((t) => t.stop());
+    } catch {}
+  };
+
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) {
+      chunks.push(ev.data);
+    }
+  };
+
+  recorder.onerror = () => {
+    stopTracks();
+    rejectBlobPromise?.(new Error('Microphone recording failed.'));
+  };
+
+  recorder.onstop = () => {
+    stopTracks();
+    if (cancelled) return;
+    const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+    if (resolveBlobPromise) {
+      resolveBlobPromise(blob);
+      resolveBlobPromise = null;
+    } else {
+      options?.onAutoStopped?.(blob);
+    }
+  };
+
+  recorder.start(250);
+  timerId = window.setInterval(() => {
+    const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+    options?.onElapsedSec?.(elapsed);
+    if (elapsed >= maxSeconds && !stopped) {
+      stopped = true;
+      try {
+        if (recorder.state !== 'inactive') recorder.stop();
+      } catch {}
+    }
+  }, 250);
+
+  return {
+    stopAndGetBlob: () =>
+      new Promise<Blob>((resolve, reject) => {
+        if (cancelled) {
+          reject(new Error('Recording was cancelled.'));
+          return;
+        }
+        if (recorder.state === 'inactive') {
+          stopTracks();
+          resolve(new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }));
+          return;
+        }
+        resolveBlobPromise = resolve;
+        rejectBlobPromise = reject;
+        stopped = true;
+        try {
+          recorder.stop();
+        } catch (err: any) {
+          stopTracks();
+          reject(err instanceof Error ? err : new Error('Failed to stop recording.'));
+        }
+      }),
+    cancel: () => {
+      cancelled = true;
+      stopped = true;
+      try {
+        if (recorder.state !== 'inactive') recorder.stop();
+      } catch {}
+      stopTracks();
+    },
+  };
+}
+

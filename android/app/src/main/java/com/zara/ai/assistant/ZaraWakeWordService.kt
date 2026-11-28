@@ -143,11 +143,13 @@ class ZaraWakeWordService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                getString(R.string.wake_word_channel_name),
+                "AI Assistant Wake-Word",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Low-power 16kHz Voice Activity Detection waiting for your Zara wake phrase."
+                description = "Low-power 16kHz Voice Activity Detection waiting for your wake phrase."
                 setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
             }
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
@@ -177,10 +179,11 @@ class ZaraWakeWordService : Service() {
 
         val phrase = getWakePhrase(this)
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Zara Wake-Word Active (\"$phrase\")")
-            .setContentText("Background mic guard active. Say \"$phrase\" or tap Stop.")
+            .setContentTitle("AI Assistant Wake-Word Active (\"$phrase\")")
+            .setContentText("Background mic guard active. Say \"$phrase\" or tap Turn OFF.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
+            .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(pendingOpen)

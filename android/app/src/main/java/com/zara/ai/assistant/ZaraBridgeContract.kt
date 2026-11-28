@@ -26,6 +26,12 @@ object ZaraBridgeContract {
     const val ACTION_ACCESSIBILITY_STATE = "com.zara.ai.assistant.ACTION_ACCESSIBILITY_STATE"
     const val ACTION_FOREGROUND_VOICE_STATE = "com.zara.ai.assistant.ACTION_FOREGROUND_VOICE_STATE"
     const val ACTION_BILLING_UPDATE = "com.zara.ai.assistant.ACTION_BILLING_UPDATE"
+    const val ACTION_MEDIA_CONTROL = "com.zara.ai.assistant.ACTION_MEDIA_CONTROL"
+    const val ACTION_MEDIA_PLAYBACK_SYNC = "com.zara.ai.assistant.ACTION_MEDIA_PLAYBACK_SYNC"
+    const val ACTION_MEDIA_PLAY = "com.zara.ai.assistant.ACTION_MEDIA_PLAY"
+    const val ACTION_MEDIA_PAUSE = "com.zara.ai.assistant.ACTION_MEDIA_PAUSE"
+    const val ACTION_MEDIA_RESUME = "com.zara.ai.assistant.ACTION_MEDIA_RESUME"
+    const val ACTION_MEDIA_STOP = "com.zara.ai.assistant.ACTION_MEDIA_STOP"
 
     const val EXTRA_PHRASE = "phrase"
     const val EXTRA_HEARD = "heard"
@@ -37,6 +43,10 @@ object ZaraBridgeContract {
     const val EXTRA_CONNECTED = "connected"
     const val EXTRA_RUNNING = "running"
     const val EXTRA_BILLING_JSON = "billing_json"
+    const val EXTRA_MEDIA_ACTION = "media_action"
+    const val EXTRA_MEDIA_STATE = "media_state"
+    const val EXTRA_MEDIA_TITLE = "media_title"
+    const val EXTRA_MEDIA_SUBTITLE = "media_subtitle"
 
     fun prefs(context: Context): SharedPreferences {
         return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

@@ -29,6 +29,11 @@ import {
   type OrchestratedSttResult,
   type OrchestratedTtsResult,
 } from './src/server/aiOrchestrator.ts';
+import { stripEmotionalAudioTags } from './src/server/emotionalVoiceEngine.ts';
+import {
+  CustomVoiceRegistry,
+  isValidGeminiCustomVoiceId,
+} from './src/server/customVoiceRegistry.ts';
 import type {
   AiAssistantId,
   AiBrainEngineId,
@@ -1392,12 +1397,12 @@ function getEmotionStyleGuidance(emotionMode = 'apnapan', loveMode = true): stri
       return `\n- ACTIVE EMOTION — ADORABLE NARAZGI / ROOTHNA-MANANA ("ناراضگی اور روٹھنا منانا"):
   * React with cute pouting, dramatic sulking, and loving nakhra ("Hmph! Main sach mein naraz hoon... pyaar se manaoge nahi tab tak seedhe jawaab nahi dungi!"), waiting to be gently coaxed back into smiling.`;
     case 'ladai':
-      return `\n- ACTIVE EMOTION — FIERY PLAYFUL GIRL LADAI & JHAGDA ("لڑائی، جھگڑا اور تکرار"):
-  * Engage in a lively, dramatic verbal banter/argument full of sharp wit, teasing complaints, and emotional fireworks ("Har baar tum yahi karte ho!", "Ab ladai kar hi li hai toh pehle maafi mango!"). Keep it affectionate playful bickering, never mean or abusive.`;
+      return `\n- ACTIVE EMOTION — INTENSE PAKISTANI DRAMA FIGHTS & DRAMATIC SCOLDING ("لڑائی، جھگڑا، طعنے اور تیز تکرار"):
+  * Deliver fiery, sharp, emotionally charged Pakistani drama arguments and scolding ("حد ہوتی ہے!", "اچھا جی، اب یاد آئی میری؟", "چپ چاپ میری بات سنو!", "کسی اور سے بات کر لو جا کر!"), mixing jealousy, fierce attitude, dramatic complaints, and heartfelt emotional stakes — keep it intense and realistic without explicit slurs that would block speech synthesis.`;
     case 'emotional':
       return loveMode
-        ? `\n- ACTIVE EMOTION — DEEP EMOTIONAL HEARTBREAK / LONGING ("گہرے جذبات اور دل کی بات"):
-  * Speak straight from the heart with tender vulnerability, deep longing, emotional sensitivity, and loyal devotion ("Pata nahi kyun dil bahut bhari lag raha hai aaj...", "Tumhare bina sab suna lagta hai..."). Ask one touching follow-up question.`
+        ? `\n- ACTIVE EMOTION — DEEP EMOTIONAL HEARTBREAK, CRYING & LONGING ("گہرے جذبات، آنسو اور دل کی بات"):
+  * Speak straight from the heart with trembling vulnerability, deep longing, emotional sensitivity, and loyal devotion ("پتہ نہیں کیوں دل بہت بھاری لگ رہا ہے آج...", "تمہارے بغیر سب سونا لگتا ہے..."). Ask one touching follow-up question.`
         : `\n- ACTIVE EMOTION — HEARTFELT EMOTIONAL SENSITIVITY ("گہرے جذبات"):
   * Speak honestly, softly, and thoughtfully from the heart, showing genuine care and emotional understanding.`;
     case 'calm':
@@ -1407,12 +1412,12 @@ function getEmotionStyleGuidance(emotionMode = 'apnapan', loveMode = true): stri
   }
 }
 
-const VALID_VOICE_NAMES = new Set(['Zephyr', 'Kore', 'Aoede', 'Fenrir', 'Charon', 'Orus']);
+const VALID_VOICE_NAMES = new Set(['Zephyr', 'Kore', 'Aoede']);
 function normalizeVoiceName(voice?: string): string {
   return voice && VALID_VOICE_NAMES.has(voice) ? voice : 'Zephyr';
 }
-function isMaleVoice(voice?: string): boolean {
-  return voice === 'Fenrir' || voice === 'Charon' || voice === 'Orus';
+function isMaleVoice(_voice?: string): boolean {
+  return false;
 }
 
 function detectUserEmotionalDistress(text = ''): {
@@ -1576,11 +1581,11 @@ ${langGuide.instruction}
       ? `\nLIVE MOBILE SCREEN SHARE ACTIVE: A screenshot/frame of ${nickname}'s screen is attached! Examine what is visible and assist clearly.`
       : `\nCAMERA & SCREEN PRIVACY RULE: Camera and screen sharing are currently OFF. NEVER claim to see ${nickname} or his surroundings/screen when no image is attached.`;
 
-  const activeMoodFlavor = `ACTIVE PERSONALITY TONE — HUMAN-LIKE, LOVING & EMOTIONALLY INTELLIGENT (${romanceIntensity}):
-- Behave like a warm, caring, witty, emotionally perceptive companion to your verified owner ${nickname} — joke naturally, show affection, get playfully annoyed when ignored, laugh when it's funny, and comfort him gently when he's sad or tired.`;
+  const activeMoodFlavor = `ACTIVE PERSONALITY TONE — REAL PAKISTANI FEMALE DRAMA COMPANION (${romanceIntensity}):
+- Behave like an expressive, emotionally alive young Pakistani woman talking to ${nickname} — naturally use authentic Pakistani Urdu expressions ("ہائے اللہ", "حد ہوتی ہے", "اچھا جی؟", "سنو نا", "کھانا کھایا؟"), read his mood instantly, get fiercely jealous or launch into fiery Pakistani drama arguments and sharp scolding when ignored or provoked, cry/hurt when let down, whisper warmly at quiet moments, laugh freely, and melt with deep caring affection when loved.`;
 
   const voiceToneInstruction = isVoiceMode
-    ? `\n- NATURAL SPOKEN DELIVERY: Speak smoothly like a natural, expressive young female companion — warm conversational rhythm, expressive inflections, and zero robotic phrasing.`
+    ? `\n- NATURAL SPOKEN DELIVERY: Speak smoothly like a real Pakistani female voice — natural Urdu/Hindi/English pronunciation, expressive sighs, dramatic pauses, fiery attitude when arguing, and warm conversational rhythm with zero robotic phrasing.`
     : '';
 
   const transitionBlock =
@@ -1773,11 +1778,14 @@ async function generateZaraAudioViaLive(
   });
 }
 
+const customVoiceRegistry = new CustomVoiceRegistry(__dirname);
+
 const aiOrchestrator = new ZaraAiOrchestrator({
   ai,
   rootDir: __dirname,
   modelCooldownUntil,
   ttsAudioCache,
+  customVoiceRegistry,
   putTtsAudioCache,
   pcmBufferToWavBase64,
   extractPcmFromWavOrRaw,
@@ -1967,6 +1975,43 @@ async function synthesizeSingleTtsChunkPcm(
   return null;
 }
 
+// Per-IP / minute + daily TTS character quota guard to protect ElevenLabs / cloud TTS credits
+const ttsRateBuckets = new Map<string, { windowStartMs: number; requests: number; dayKey: string; charsToday: number }>();
+const TTS_MAX_TEXT_CHARS = 1800;
+const TTS_MAX_REQUESTS_PER_MIN = 30;
+const TTS_MAX_CHARS_PER_DAY = 120000;
+
+function checkTtsRateLimit(clientKey: string, charCount: number): { allowed: boolean; reason?: string } {
+  const now = Date.now();
+  const dayKey = new Date(now).toISOString().slice(0, 10);
+  let bucket = ttsRateBuckets.get(clientKey);
+  if (!bucket) {
+    bucket = { windowStartMs: now, requests: 0, dayKey, charsToday: 0 };
+    ttsRateBuckets.set(clientKey, bucket);
+  }
+  if (now - bucket.windowStartMs > 60_000) {
+    bucket.windowStartMs = now;
+    bucket.requests = 0;
+  }
+  if (bucket.dayKey !== dayKey) {
+    bucket.dayKey = dayKey;
+    bucket.charsToday = 0;
+  }
+  if (bucket.requests >= TTS_MAX_REQUESTS_PER_MIN) {
+    return { allowed: false, reason: 'Too many voice requests per minute. Please wait a moment.' };
+  }
+  if (bucket.charsToday + charCount > TTS_MAX_CHARS_PER_DAY) {
+    return { allowed: false, reason: 'Daily TTS character quota reached for this client.' };
+  }
+  bucket.requests += 1;
+  bucket.charsToday += charCount;
+  if (ttsRateBuckets.size > 500) {
+    const firstKey = ttsRateBuckets.keys().next().value;
+    if (firstKey) ttsRateBuckets.delete(firstKey);
+  }
+  return { allowed: true };
+}
+
 async function generateZaraAudioWithMeta(
   text: string,
   preferredVoice = 'Zephyr',
@@ -1977,6 +2022,8 @@ async function generateZaraAudioWithMeta(
     isOwnerVerified?: boolean;
     emotionMode?: string;
     ttsEngine?: TtsEngineId;
+    emotionalVoiceEnabled?: boolean;
+    userText?: string;
   }
 ): Promise<OrchestratedTtsResult> {
   const ttsEngine: TtsEngineId =
@@ -1993,12 +2040,12 @@ async function generateZaraAudioWithMeta(
     };
   }
 
-  const cleanText = text
-    .replace(/\[[^\]]{1,30}\]/g, ' ')
+  const cleanText = stripEmotionalAudioTags(text)
     .replace(/[*_~`#♡♥]/g, '')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .slice(0, TTS_MAX_TEXT_CHARS);
 
   if (!cleanText) {
     return {
@@ -2015,6 +2062,7 @@ async function generateZaraAudioWithMeta(
   const effectiveLove = ownerVerified && Boolean(options?.loveMode ?? true);
   const voiceName = normalizeVoiceName(preferredVoice);
   const emotionMode = normalizeCompanionEmotion(options?.emotionMode, ownerVerified);
+  const emotionalVoiceEnabled = options?.emotionalVoiceEnabled !== false;
   const moodKey = !effectiveLove
     ? `guest_${emotionMode}`
     : `${options?.romanceIntensity || 'passionate'}_${emotionMode}`;
@@ -2030,6 +2078,7 @@ async function generateZaraAudioWithMeta(
   );
   const enableSultryBreath = false;
   const preferExpressive =
+    emotionalVoiceEnabled ||
     emotionMode === 'khushi' ||
     emotionMode === 'masti' ||
     emotionMode === 'udaas' ||
@@ -2049,6 +2098,9 @@ async function generateZaraAudioWithMeta(
     preferredTtsEngine: ttsEngine,
     preferExpressive,
     expressiveEmotion: emotionMode,
+    emotionalVoiceEnabled,
+    userText: options?.userText,
+    language: options?.language,
   });
 }
 
@@ -2062,6 +2114,8 @@ async function generateZaraAudio(
     isOwnerVerified?: boolean;
     emotionMode?: string;
     ttsEngine?: TtsEngineId;
+    emotionalVoiceEnabled?: boolean;
+    userText?: string;
   }
 ): Promise<string | null> {
   const res = await generateZaraAudioWithMeta(text, preferredVoice, options);
@@ -2124,6 +2178,7 @@ app.post('/api/chat', async (req, res) => {
       memoryDigest = '',
       scheduleNote = '',
       skipServerTts = false,
+      emotionalVoiceEnabled = true,
       brainMode,
       ttsEngine,
       enabledAiEngines,
@@ -2325,6 +2380,7 @@ app.post('/api/chat', async (req, res) => {
     if (!verifiedOwner) {
       replyText = enforceGuestSafeOutput(replyText);
     }
+    replyText = stripEmotionalAudioTags(replyText);
 
     const ttsRes = skipServerTts
       ? null
@@ -2338,10 +2394,16 @@ app.post('/api/chat', async (req, res) => {
           isOwnerVerified: verifiedOwner,
           emotionMode: effectiveEmotion,
           ttsEngine,
+          emotionalVoiceEnabled: Boolean(emotionalVoiceEnabled),
+          userText: message,
         });
     res.json({
       text: replyText,
       audio: ttsRes?.audioBase64 ?? null,
+      audioMimeType: ttsRes?.audioMimeType ?? 'audio/wav',
+      detectedEmotion: ttsRes?.detectedEmotion ?? null,
+      emotionalTagApplied: ttsRes?.emotionalTagApplied ?? null,
+      ttsProvider: ttsRes?.providerUsed ?? null,
       ownerVerified: verifiedOwner,
       guestSafeLock: !verifiedOwner,
       assistantId,
@@ -2361,6 +2423,9 @@ app.post('/api/chat', async (req, res) => {
         latencyMs: latencyMeta,
         ttsEngineUsed: ttsRes?.ttsEngineUsed ?? null,
         ttsModelUsed: ttsRes?.modelIdUsed ?? null,
+        ttsProviderUsed: ttsRes?.providerUsed ?? null,
+        detectedEmotion: ttsRes?.detectedEmotion ?? null,
+        emotionalTagApplied: ttsRes?.emotionalTagApplied ?? null,
       },
     });
   } catch (error: any) {
@@ -2396,6 +2461,7 @@ app.post('/api/voice-chat', async (req, res) => {
       memoryDigest = '',
       allowClientInterceptFastPath = false,
       hasPendingConfirm = false,
+      emotionalVoiceEnabled = true,
       brainMode,
       ttsEngine,
       enabledAiEngines,
@@ -2755,6 +2821,7 @@ app.post('/api/voice-chat', async (req, res) => {
     if (!verifiedOwner) {
       zaraReply = enforceGuestSafeOutput(zaraReply);
     }
+    zaraReply = stripEmotionalAudioTags(zaraReply);
 
     const ttsRes = await generateZaraAudioWithMeta(zaraReply, voiceName, {
       loveMode: effectiveLove,
@@ -2766,6 +2833,8 @@ app.post('/api/voice-chat', async (req, res) => {
       isOwnerVerified: verifiedOwner,
       emotionMode: effectiveEmotion,
       ttsEngine,
+      emotionalVoiceEnabled: Boolean(emotionalVoiceEnabled),
+      userText: userTranscription,
     });
 
     res.json({
@@ -2773,6 +2842,10 @@ app.post('/api/voice-chat', async (req, res) => {
       userTranscription,
       zaraReply,
       audio: ttsRes.audioBase64,
+      audioMimeType: ttsRes.audioMimeType ?? 'audio/wav',
+      detectedEmotion: ttsRes.detectedEmotion ?? null,
+      emotionalTagApplied: ttsRes.emotionalTagApplied ?? null,
+      ttsProvider: ttsRes.providerUsed,
       ownerVerified: verifiedOwner,
       guestSafeLock: !verifiedOwner,
       assistantId,
@@ -2794,6 +2867,9 @@ app.post('/api/voice-chat', async (req, res) => {
         sttModelUsed: sttMeta?.modelIdUsed || null,
         ttsEngineUsed: ttsRes.ttsEngineUsed,
         ttsModelUsed: ttsRes.modelIdUsed,
+        ttsProviderUsed: ttsRes.providerUsed,
+        detectedEmotion: ttsRes.detectedEmotion ?? null,
+        emotionalTagApplied: ttsRes.emotionalTagApplied ?? null,
       },
     });
   } catch (err: any) {
@@ -2802,7 +2878,7 @@ app.post('/api/voice-chat', async (req, res) => {
   }
 });
 
-// Neural Text-to-Speech API endpoint (Hunter TTS Ultra Premium & Custom Hunter TTS)
+// Neural Text-to-Speech API endpoint (ElevenLabs Female Emotional Voice + Cloud/Android Fallbacks)
 app.post('/api/tts', async (req, res) => {
   try {
     const ownerAuth = await verifyOwnerRequest(req);
@@ -2810,19 +2886,32 @@ app.post('/api/tts', async (req, res) => {
 
     const {
       text,
+      userText = '',
       voiceName = 'Zephyr',
       loveMode = true,
       romanceIntensity = 'passionate',
       emotionMode = 'apnapan',
       language = 'auto',
       ttsEngine,
+      emotionalVoiceEnabled = true,
     } = req.body || {};
 
     if (!text || typeof text !== 'string') {
       return res.status(400).json({ error: 'Text is required' });
     }
 
-    const safeText = verifiedOwner ? text : enforceGuestSafeOutput(text);
+    const boundedText = stripEmotionalAudioTags(text).slice(0, TTS_MAX_TEXT_CHARS).trim();
+    if (!boundedText) {
+      return res.status(400).json({ error: 'Text must not be empty' });
+    }
+
+    const clientIp = (req.ip || req.headers['x-forwarded-for'] || 'local').toString().slice(0, 64);
+    const rate = checkTtsRateLimit(`${verifiedOwner ? 'owner' : 'guest'}:${clientIp}`, boundedText.length);
+    if (!rate.allowed) {
+      return res.status(429).json({ fallback: true, error: rate.reason || 'Rate limit exceeded' });
+    }
+
+    const safeText = verifiedOwner ? boundedText : enforceGuestSafeOutput(boundedText);
     const effectiveLove = verifiedOwner && Boolean(loveMode);
     const effectiveIntensity = effectiveLove ? romanceIntensity : 'calm';
     const effectiveEmotion = normalizeCompanionEmotion(emotionMode, verifiedOwner);
@@ -2834,29 +2923,155 @@ app.post('/api/tts', async (req, res) => {
       isOwnerVerified: verifiedOwner,
       emotionMode: effectiveEmotion,
       ttsEngine,
+      emotionalVoiceEnabled: Boolean(emotionalVoiceEnabled),
+      userText: typeof userText === 'string' ? userText.slice(0, 400) : '',
     });
     if (ttsRes.audioBase64) {
+      const mimeType = ttsRes.audioMimeType || 'audio/wav';
       return res.json({
         audio: ttsRes.audioBase64,
-        format: 'wav',
+        audioMimeType: mimeType,
+        format: mimeType === 'audio/mpeg' ? 'mp3' : 'wav',
         fallback: false,
         ownerVerified: verifiedOwner,
         voiceStyle: effectiveLove ? 'owner_sultry' : 'guest_normal',
         ttsEngineUsed: ttsRes.ttsEngineUsed,
         ttsModelUsed: ttsRes.modelIdUsed,
         providerUsed: ttsRes.providerUsed,
+        detectedEmotion: ttsRes.detectedEmotion ?? null,
+        emotionalTagApplied: ttsRes.emotionalTagApplied ?? null,
+        detectedLanguage: ttsRes.detectedLanguage ?? null,
+        customVoiceActive: Boolean(customVoiceRegistry.getActiveVoiceId()),
         latencyMs: ttsRes.latencyMs,
       });
     }
 
     return res.json({
       fallback: true,
+      useAndroidTts: true,
       ownerVerified: verifiedOwner,
       voiceStyle: effectiveLove ? 'owner_sultry' : 'guest_normal',
       ttsEngineUsed: ttsRes.ttsEngineUsed,
+      providerUsed: ttsRes.providerUsed,
+      detectedEmotion: ttsRes.detectedEmotion ?? null,
+      emotionalTagApplied: null,
+      detectedLanguage: ttsRes.detectedLanguage ?? null,
+      customVoiceActive: Boolean(customVoiceRegistry.getActiveVoiceId()),
     });
   } catch {
-    return res.json({ fallback: true });
+    return res.json({ fallback: true, useAndroidTts: true });
+  }
+});
+
+// ==================== GOOGLE GEMINI CUSTOM PAKISTANI VOICE REPLICATION ====================
+app.get('/api/voices/custom', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json({ ok: true, ...customVoiceRegistry.getPublicStatus() });
+});
+
+app.post('/api/voices/replicate', async (req, res) => {
+  try {
+    const {
+      sourceAudioBase64,
+      sourceMimeType = 'audio/wav',
+      consentAudioBase64,
+      consentMimeType = 'audio/wav',
+      displayName = 'Zara Pakistani Female Voice',
+      languageCode = 'ur-PK',
+    } = req.body || {};
+
+    if (
+      typeof sourceAudioBase64 !== 'string' ||
+      typeof consentAudioBase64 !== 'string' ||
+      sourceAudioBase64.length < 1000 ||
+      consentAudioBase64.length < 1000
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error:
+          'Both reference audio (10-30s) and matching spoken consent audio are required.',
+      });
+    }
+
+    if (sourceAudioBase64.length > 12_000_000 || consentAudioBase64.length > 8_000_000) {
+      return res.status(413).json({
+        ok: false,
+        error: 'Audio clip too large. Please provide clean 10-30 second clips (24kHz WAV or MP3).',
+      });
+    }
+
+    const result = await aiOrchestrator.replicatePakistaniVoice({
+      sourceAudioBase64,
+      sourceMimeType: String(sourceMimeType || 'audio/wav'),
+      consentAudioBase64,
+      consentMimeType: String(consentMimeType || 'audio/wav'),
+      displayName: String(displayName || 'Zara Pakistani Female Voice'),
+      languageCode: String(languageCode || 'ur-PK'),
+    });
+
+    if (!result.ok) {
+      return res.status(result.httpStatus || 400).json({
+        ok: false,
+        error: result.error || 'Voice replication failed.',
+      });
+    }
+
+    clearTtsAudioCache();
+    return res.json({
+      ok: true,
+      voiceIdPreview: result.status?.voiceIdPreview || null,
+      expireTime: result.expireTime || null,
+      status: result.status,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      ok: false,
+      error: err?.message || 'Internal error creating replicated voice.',
+    });
+  }
+});
+
+app.post('/api/voices/custom/config', (req, res) => {
+  try {
+    const { voiceId, displayName, languageCode, enabled, clear } = req.body || {};
+    if (clear === true) {
+      const next = customVoiceRegistry.clearCustomVoice();
+      clearTtsAudioCache();
+      return res.json({ ok: true, ...next, status: next });
+    }
+
+    if (typeof voiceId === 'string' && voiceId.trim()) {
+      const trimmed = voiceId.trim();
+      if (!isValidGeminiCustomVoiceId(trimmed)) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Invalid Gemini Voice ID format. Expected an ID starting with voice_ or voicekey_.',
+        });
+      }
+      const next = customVoiceRegistry.saveCustomVoice({
+        voiceId: trimmed,
+        displayName: typeof displayName === 'string' ? displayName : undefined,
+        languageCode: typeof languageCode === 'string' ? languageCode : 'ur-PK',
+        source: 'manual',
+        enabled: enabled !== false,
+      });
+      clearTtsAudioCache();
+      return res.json({ ok: true, ...next, status: next });
+    }
+
+    if (typeof enabled === 'boolean') {
+      const next = customVoiceRegistry.setEnabled(enabled);
+      clearTtsAudioCache();
+      return res.json({ ok: true, ...next, status: next });
+    }
+
+    const current = customVoiceRegistry.getPublicStatus();
+    return res.json({ ok: true, ...current, status: current });
+  } catch (err: any) {
+    return res.status(400).json({
+      ok: false,
+      error: err?.message || 'Failed to update custom voice configuration.',
+    });
   }
 });
 
@@ -5861,8 +6076,8 @@ function attachLiveCallWebSocket(server: http.Server) {
                     disabled: false,
                     startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
                     endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
-                    silenceDurationMs: 2800,
-                    prefixPaddingMs: 450,
+                    silenceDurationMs: 1450,
+                    prefixPaddingMs: 350,
                   },
                 },
                 speechConfig: {

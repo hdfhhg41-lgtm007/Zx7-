@@ -48,6 +48,7 @@ import {
   PersonalityConfig,
   SecurityAndControlConfig,
   ZaraEmotionMode,
+  normalizeToFemaleVoiceName,
 } from '../../types';
 
 interface ZaraSciFi3DHudDashboardProps {
@@ -397,7 +398,8 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
         : `جی، یوٹیوب پر ${query} پلے کر رہی ہوں۔`,
       {
         language,
-        voiceName: config.voiceName || 'Zephyr',
+        voiceName: normalizeToFemaleVoiceName(config.voiceName),
+        emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
         loveMode: config.loveMode,
         emotionMode: activeEmotion,
       }
@@ -543,7 +545,8 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                   latestReplyMessage?.text || 'Hello Sir, how can I help you today?',
                   {
                     language,
-                    voiceName: config.voiceName || 'Zephyr',
+                    voiceName: normalizeToFemaleVoiceName(config.voiceName),
+                    emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
                     loveMode: config.loveMode,
                     emotionMode: activeEmotion,
                   }
@@ -1138,7 +1141,8 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                             audioService.unlock();
                             audioService.speakText(m.text, {
                               language,
-                              voiceName: config.voiceName,
+                              voiceName: normalizeToFemaleVoiceName(config.voiceName),
+                              emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
                               loveMode: config.loveMode,
                               emotionMode: activeEmotion,
                             });

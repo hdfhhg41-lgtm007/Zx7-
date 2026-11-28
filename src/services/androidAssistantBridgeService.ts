@@ -68,6 +68,7 @@ declare global {
       isBundledNativeApp?: () => boolean;
       setAssistantLanguage?: (lang: string) => boolean;
       controlMedia?: (action: string) => boolean;
+      syncMediaPlaybackNotification?: (state: string, title: string, subtitle: string) => boolean;
     };
     onZaraIncomingNotification?: (payload: {
       type?: 'incoming_call' | 'message';
@@ -92,6 +93,7 @@ declare global {
     onZaraAccessibilityState?: (connected: boolean) => void;
     onZaraForegroundVoiceStateChange?: (running: boolean) => void;
     onZaraAndroidPermissionsResult?: (results: Record<string, boolean>) => void;
+    onAssistantMediaControl?: (action: 'play' | 'pause' | 'resume' | 'stop') => void;
   }
 }
 
@@ -140,6 +142,15 @@ if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('zara-android-battery', {
           detail: payload,
+        })
+      );
+    };
+  }
+  if (!window.onAssistantMediaControl) {
+    window.onAssistantMediaControl = (action) => {
+      window.dispatchEvent(
+        new CustomEvent('assistant-media-control', {
+          detail: { action },
         })
       );
     };

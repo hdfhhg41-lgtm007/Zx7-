@@ -1,12 +1,24 @@
 import fs from 'fs';
 import path from 'path';
 import { GoogleGenAI, Modality, ThinkingLevel } from '@google/genai';
+import {
+  applyElevenLabsAudioTags,
+  detectReplyLanguage,
+  detectResponseEmotion,
+  getElevenLabsVoiceSettingsForEmotion,
+  getGeminiDramaSpeechPlan,
+  stripEmotionalAudioTags,
+  type DetectedVoiceLanguage,
+  type EmotionalVoiceCategory,
+} from './emotionalVoiceEngine.ts';
+import { CustomVoiceRegistry } from './customVoiceRegistry.ts';
 import type {
   AiBrainEngineId,
   AiOrchestratorSnapshot,
   AiOrchestratorTestResult,
   AiSystemNodeStatus,
   AllAiSystemId,
+  CustomVoiceStatus,
   SttEngineId,
   TtsEngineId,
 } from '../types.ts';
@@ -51,11 +63,15 @@ export interface OrchestratedSttResult {
 
 export interface OrchestratedTtsResult {
   audioBase64: string | null;
+  audioMimeType?: 'audio/wav' | 'audio/mpeg';
   ttsEngineUsed: TtsEngineId;
   providerUsed: string;
   modelIdUsed: string;
   fallbackTriggered: boolean;
   latencyMs: number;
+  detectedEmotion?: EmotionalVoiceCategory;
+  emotionalTagApplied?: string | null;
+  detectedLanguage?: DetectedVoiceLanguage;
 }
 
 const DEFAULT_ENABLED_ENGINES: Record<AllAiSystemId, boolean> = {
@@ -87,6 +103,8 @@ export class ZaraAiOrchestrator {
   private config: OrchestratorConfigState;
   private metrics = new Map<AllAiSystemId, InternalMetrics>();
   private ttsAudioCache: Map<string, string>;
+  private ttsInFlightRequests = new Map<string, Promise<OrchestratedTtsResult>>();
+  private customVoiceRegistry: CustomVoiceRegistry;
   private putTtsAudioCache: (key: string, wavBase64: string) => void;
   private pcmBufferToWavBase64: (pcmBuf: Buffer, sampleRate?: number) => string;
   private extractPcmFromWavOrRaw: (buf: Buffer) => Buffer;
@@ -102,6 +120,7 @@ export class ZaraAiOrchestrator {
     rootDir: string;
     modelCooldownUntil: Map<string, number>;
     ttsAudioCache: Map<string, string>;
+    customVoiceRegistry?: CustomVoiceRegistry;
     putTtsAudioCache: (key: string, wavBase64: string) => void;
     pcmBufferToWavBase64: (pcmBuf: Buffer, sampleRate?: number) => string;
     extractPcmFromWavOrRaw: (buf: Buffer) => Buffer;
@@ -116,6 +135,7 @@ export class ZaraAiOrchestrator {
     this.configFilePath = path.join(deps.rootDir, '.zara-ai-orchestrator.json');
     this.modelCooldownUntil = deps.modelCooldownUntil;
     this.ttsAudioCache = deps.ttsAudioCache;
+    this.customVoiceRegistry = deps.customVoiceRegistry || new CustomVoiceRegistry(deps.rootDir);
     this.putTtsAudioCache = deps.putTtsAudioCache;
     this.pcmBufferToWavBase64 = deps.pcmBufferToWavBase64;
     this.extractPcmFromWavOrRaw = deps.extractPcmFromWavOrRaw;
@@ -125,6 +145,128 @@ export class ZaraAiOrchestrator {
     this.config = this.loadPersistedConfig();
     for (const id of Object.keys(DEFAULT_ENABLED_ENGINES) as AllAiSystemId[]) {
       this.metrics.set(id, { totalCalls: 0, totalFallbacks: 0 });
+    }
+  }
+
+  public getCustomVoiceStatus(): CustomVoiceStatus {
+    return this.customVoiceRegistry.getPublicStatus();
+  }
+
+  public async replicatePakistaniVoice(params: {
+    sourceAudioBase64: string;
+    sourceMimeType: string;
+    consentAudioBase64: string;
+    consentMimeType: string;
+    displayName?: string;
+    languageCode?: string;
+  }): Promise<{
+    ok: boolean;
+    voiceId?: string;
+    expireTime?: string;
+    status?: CustomVoiceStatus;
+    error?: string;
+    httpStatus?: number;
+  }> {
+    if (!this.ai || !process.env.GEMINI_API_KEY?.trim()) {
+      return {
+        ok: false,
+        httpStatus: 503,
+        error: 'GEMINI_API_KEY is not configured on the server. Add your Paid Tier key in Settings > Secrets.',
+      };
+    }
+
+    const cleanSourceB64 = (params.sourceAudioBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    const cleanConsentB64 = (params.consentAudioBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    if (cleanSourceB64.length < 1000 || cleanConsentB64.length < 1000) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        error: 'Both reference audio (source_audio) and spoken consent audio (consent_audio) are required.',
+      };
+    }
+
+    const sourceMime = (params.sourceMimeType || 'audio/wav').trim() || 'audio/wav';
+    const consentMime = (params.consentMimeType || 'audio/wav').trim() || 'audio/wav';
+    const displayName = (params.displayName || '').trim().slice(0, 80) || 'Zara Pakistani Female Voice';
+    const languageCode = (params.languageCode || '').trim().slice(0, 16) || 'ur-PK';
+
+    try {
+      const created = await this.withTimeout(
+        this.ai.voices.create({
+          api_version: 'v1beta',
+          store: true,
+          voice: {
+            type: 'replicated',
+            display_name: displayName,
+            gender: 'female',
+            language_code: languageCode,
+            region_code: 'PK',
+            accent: 'Pakistani',
+            context: 'Conversational',
+            persona: 'Real expressive Pakistani female companion for Urdu drama emotions',
+            description: 'Custom Pakistani female Urdu, Hindi, and English voice replicated with verified speaker consent.',
+            replicated: {
+              source_audio: {
+                data: cleanSourceB64,
+                mime_type: sourceMime,
+              },
+              consent_audio: {
+                data: cleanConsentB64,
+                mime_type: consentMime,
+              },
+            },
+          },
+        }),
+        28000,
+        'gemini-voices-create'
+      );
+
+      const createdId = typeof created?.id === 'string' ? created.id.trim() : '';
+      if (!createdId) {
+        return {
+          ok: false,
+          httpStatus: 502,
+          error: 'Google Voice Replication returned no persistent voice ID. Ensure store=true is enabled and audio meets consent requirements.',
+        };
+      }
+
+      const savedStatus = this.customVoiceRegistry.saveCustomVoice({
+        voiceId: createdId,
+        displayName: created.display_name || displayName,
+        languageCode: created.language_code || languageCode,
+        source: 'replicated',
+        expireTime: created.expire_time,
+        enabled: true,
+      });
+
+      return {
+        ok: true,
+        voiceId: createdId,
+        expireTime: created.expire_time,
+        status: savedStatus,
+      };
+    } catch (err: any) {
+      const msg = String(err?.message || err || 'Voice replication failed');
+      const status = Number(err?.status || err?.code || 0);
+      if (status === 403 || /PERMISSION_DENIED|tier|billing|API_KEY_INVALID/i.test(msg)) {
+        return {
+          ok: false,
+          httpStatus: 403,
+          error: `Google Voice Replication requires a Paid Tier (Tier 1+) GEMINI_API_KEY in Settings > Secrets. Details: ${msg.slice(0, 220)}`,
+        };
+      }
+      if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+        return {
+          ok: false,
+          httpStatus: 429,
+          error: `Gemini stored voice quota or rate limit reached. Details: ${msg.slice(0, 220)}`,
+        };
+      }
+      return {
+        ok: false,
+        httpStatus: 400,
+        error: `Speaker consent or audio verification failed: ${msg.slice(0, 260)}`,
+      };
     }
   }
 
@@ -227,7 +369,8 @@ export class ZaraAiOrchestrator {
     const mayaCustom = Boolean(
       process.env.MAYA_API_KEY?.trim() && process.env.MAYA_API_URL?.trim()
     );
-    return { gemini, openai, groq, hunterCustom, dimaagCustom, mayaCustom };
+    const elevenLabs = Boolean(process.env.ELEVENLABS_API_KEY?.trim());
+    return { gemini, openai, groq, hunterCustom, dimaagCustom, mayaCustom, elevenLabs };
   }
 
   private getNormalizedOpenAiModel(): string {
@@ -1496,27 +1639,33 @@ export class ZaraAiOrchestrator {
     _enableBreath: boolean,
     preferredTtsEngine: TtsEngineId,
     preferExpressive = false,
-    expressiveEmotion = 'calm'
+    expressiveEmotion = 'calm',
+    options?: {
+      customVoiceId?: string | null;
+      languageCode?: string;
+      vocalBurstOverride?: string | null;
+    }
   ): Promise<{ pcm: Buffer; sampleRate: number; modelId: string; provider: string; fallbackUsed: boolean } | null> {
     if (!this.ai || !chunkText) return null;
 
+    const customVoiceId = options?.customVoiceId?.trim() || null;
     const flashExpressive = {
       model: 'gemini-3.8-flash-tts',
       supportsStyleMetadata: true,
       supportsVocalBursts: true,
-      timeoutMs: 12000,
+      timeoutMs: 11000,
     };
     const flashLite = {
       model: 'gemini-3.8-flash-lite-tts',
       supportsStyleMetadata: true,
       supportsVocalBursts: false,
-      timeoutMs: 12000,
+      timeoutMs: 10000,
     };
 
     const ultraChain = preferExpressive ? [flashExpressive, flashLite] : [flashLite, flashExpressive];
     const customChain = [flashLite, flashExpressive];
 
-    const rawChain = preferredTtsEngine === 'custom_hunter_tts' ? customChain : ultraChain;
+    const rawChain = preferredTtsEngine === 'custom_hunter_tts' && !customVoiceId ? customChain : ultraChain;
     const healthyChain = rawChain.filter((m) => this.isEngineHealthy(m.model));
     const pool = healthyChain.length > 0 ? healthyChain : rawChain;
 
@@ -1524,15 +1673,33 @@ export class ZaraAiOrchestrator {
       const item = pool[i];
       const controller = new AbortController();
       try {
-        const textForModel =
-          item.supportsVocalBursts && preferExpressive
-            ? this.injectExpressiveVocalBurst(chunkText, expressiveEmotion)
-            : this.stripVocalBurstTags(chunkText);
+        let textForModel = this.stripVocalBurstTags(chunkText);
+        if (item.supportsVocalBursts && preferExpressive) {
+          if (options?.vocalBurstOverride && !/<\s*(?:laugh|breath|sigh|gasp)\s*>/i.test(textForModel)) {
+            textForModel = `${options.vocalBurstOverride} ${textForModel}`;
+          } else {
+            textForModel = this.injectExpressiveVocalBurst(textForModel, expressiveEmotion);
+          }
+        }
         if (!textForModel) continue;
 
         const part: any = item.supportsStyleMetadata
           ? { text: textForModel, speechMetadata: { style: stylePrompt } }
           : { text: textForModel };
+
+        const speechConfig: any = customVoiceId
+          ? {
+              ...(options?.languageCode ? { languageCode: options.languageCode } : {}),
+              voiceConfig: {
+                voice: customVoiceId,
+              },
+            }
+          : {
+              ...(options?.languageCode ? { languageCode: options.languageCode } : {}),
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
+              },
+            };
 
         const response = await this.withTimeout(
           this.ai.models.generateContent({
@@ -1541,11 +1708,7 @@ export class ZaraAiOrchestrator {
             config: {
               responseModalities: ['AUDIO'],
               abortSignal: controller.signal,
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName },
-                },
-              },
+              speechConfig,
             },
           }),
           item.timeoutMs,
@@ -1560,7 +1723,7 @@ export class ZaraAiOrchestrator {
             pcm: this.extractPcmFromWavOrRaw(Buffer.from(rawBase64, 'base64')),
             sampleRate,
             modelId: item.model,
-            provider: 'gemini',
+            provider: customVoiceId ? 'gemini-custom-voice' : 'gemini',
             fallbackUsed: i > 0,
           };
         }
@@ -1568,6 +1731,237 @@ export class ZaraAiOrchestrator {
         controller.abort();
         this.recordEngineError(preferredTtsEngine, item.model, err);
         console.warn(`[${preferredTtsEngine}] ${item.model} fallback:`, err?.message || err);
+      }
+    }
+
+    return null;
+  }
+
+  private async synthesizeGeminiVoiceChunks(params: {
+    cleanText: string;
+    safeVoiceName: string;
+    stylePrompt: string;
+    ttsEngine: TtsEngineId;
+    preferExpressive: boolean;
+    legacyBurstEmotion: string;
+    customVoiceId?: string | null;
+    languageCode?: string;
+    vocalBurstOverride?: string | null;
+  }): Promise<{
+    wavBase64: string;
+    provider: string;
+    modelId: string;
+    fallbackUsed: boolean;
+  } | null> {
+    const chunks = this.splitTextIntoTtsChunks(params.cleanText, 1500);
+    if (chunks.length === 1) {
+      const single = await this.synthesizeSingleChunk(
+        chunks[0],
+        params.safeVoiceName,
+        params.stylePrompt,
+        false,
+        params.ttsEngine,
+        params.preferExpressive,
+        params.legacyBurstEmotion,
+        {
+          customVoiceId: params.customVoiceId,
+          languageCode: params.languageCode,
+          vocalBurstOverride: params.vocalBurstOverride,
+        }
+      );
+      if (single && single.pcm.length > 0) {
+        const rampedPcm = this.applyPcmEdgeRamp(single.pcm, single.sampleRate, 6);
+        return {
+          wavBase64: this.pcmBufferToWavBase64(rampedPcm, single.sampleRate),
+          provider: single.provider,
+          modelId: single.modelId,
+          fallbackUsed: single.fallbackUsed,
+        };
+      }
+      return null;
+    }
+
+    const results: Array<{
+      pcm: Buffer;
+      sampleRate: number;
+      modelId: string;
+      provider: string;
+      fallbackUsed: boolean;
+    } | null> = new Array(chunks.length).fill(null);
+
+    for (let i = 0; i < chunks.length; i += 4) {
+      const batch = chunks.slice(i, i + 4);
+      const settled = await Promise.all(
+        batch.map((ch, bIdx) =>
+          this.synthesizeSingleChunk(
+            ch,
+            params.safeVoiceName,
+            params.stylePrompt,
+            false,
+            params.ttsEngine,
+            params.preferExpressive && i + bIdx === 0,
+            params.legacyBurstEmotion,
+            {
+              customVoiceId: params.customVoiceId,
+              languageCode: params.languageCode,
+              vocalBurstOverride: i + bIdx === 0 ? params.vocalBurstOverride : null,
+            }
+          )
+        )
+      );
+      for (let j = 0; j < settled.length; j++) {
+        results[i + j] = settled[j];
+      }
+    }
+
+    const valid = results.filter(
+      (
+        r
+      ): r is {
+        pcm: Buffer;
+        sampleRate: number;
+        modelId: string;
+        provider: string;
+        fallbackUsed: boolean;
+      } => Boolean(r && r.pcm.length > 0)
+    );
+    if (valid.length === 0) return null;
+
+    const targetRate = valid[0].sampleRate || 24000;
+    const pauseSamples = Math.round(targetRate * 0.065);
+    const pauseBuf = Buffer.alloc(pauseSamples * 2);
+    const stitched: Buffer[] = [];
+    valid.forEach((entry, idx) => {
+      if (idx > 0) stitched.push(pauseBuf);
+      stitched.push(this.applyPcmEdgeRamp(entry.pcm, entry.sampleRate || targetRate, 6));
+    });
+
+    return {
+      wavBase64: this.pcmBufferToWavBase64(Buffer.concat(stitched), targetRate),
+      provider: valid[0].provider,
+      modelId: valid[0].modelId,
+      fallbackUsed: valid.some((v) => v.fallbackUsed),
+    };
+  }
+
+  private packCachedAudio(base64: string, mimeType: 'audio/wav' | 'audio/mpeg'): string {
+    return `${mimeType}|${base64}`;
+  }
+
+  private unpackCachedAudio(packed: string): { base64: string; mimeType: 'audio/wav' | 'audio/mpeg' } {
+    if (packed.startsWith('audio/mpeg|')) {
+      return { mimeType: 'audio/mpeg', base64: packed.slice('audio/mpeg|'.length) };
+    }
+    if (packed.startsWith('audio/wav|')) {
+      return { mimeType: 'audio/wav', base64: packed.slice('audio/wav|'.length) };
+    }
+    return { mimeType: 'audio/wav', base64: packed };
+  }
+
+  private async callElevenLabsTts(params: {
+    cleanText: string;
+    emotion: EmotionalVoiceCategory;
+    emotionalVoiceEnabled: boolean;
+    ttsEngine: TtsEngineId;
+    timeoutMs?: number;
+  }): Promise<{
+    audioBase64: string;
+    audioMimeType: 'audio/mpeg' | 'audio/wav';
+    modelIdUsed: string;
+    tagApplied: string | null;
+    fallbackUsed: boolean;
+  } | null> {
+    const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
+    if (!apiKey || !params.cleanText) return null;
+    if (!this.isEngineHealthy('elevenlabs_tts')) return null;
+
+    const voiceId = (process.env.ELEVENLABS_VOICE_ID || 'EXAVITQu4vr4xnSDxMaL').trim();
+    const primaryModel = (process.env.ELEVENLABS_MODEL_ID || 'eleven_v3').trim();
+    const { cleanText, taggedText, tagApplied } = applyElevenLabsAudioTags(
+      params.cleanText,
+      params.emotion,
+      params.emotionalVoiceEnabled
+    );
+
+    const attempts: Array<{ modelId: string; text: string; isFallback: boolean }> = [
+      {
+        modelId: primaryModel,
+        text: primaryModel === 'eleven_v3' ? taggedText : cleanText,
+        isFallback: false,
+      },
+    ];
+    if (primaryModel !== 'eleven_multilingual_v2') {
+      attempts.push({
+        modelId: 'eleven_multilingual_v2',
+        text: cleanText,
+        isFallback: true,
+      });
+    }
+
+    for (const attempt of attempts) {
+      const controller = new AbortController();
+      const timeoutMs = params.timeoutMs ?? 9000;
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const voiceSettings = getElevenLabsVoiceSettingsForEmotion(
+          params.emotion,
+          params.emotionalVoiceEnabled && attempt.modelId === 'eleven_v3'
+        );
+
+        const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(
+          voiceId
+        )}?output_format=mp3_44100_128&optimize_streaming_latency=2`;
+
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'audio/mpeg',
+            'xi-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            text: attempt.text,
+            model_id: attempt.modelId,
+            voice_settings: {
+              stability: voiceSettings.stability,
+              similarity_boost: voiceSettings.similarity_boost,
+              style: attempt.modelId === 'eleven_v3' ? voiceSettings.style : 0.25,
+              use_speaker_boost: voiceSettings.use_speaker_boost,
+            },
+          }),
+        });
+        clearTimeout(timer);
+
+        if (!res.ok) {
+          const errBody = await res.text().catch(() => '');
+          const err: any = new Error(`ElevenLabs HTTP ${res.status}: ${errBody.slice(0, 140)}`);
+          err.status = res.status;
+          // Auth/quota errors affect all ElevenLabs models: record cooldown and bail to fallback
+          if (res.status === 401 || res.status === 403 || res.status === 429) {
+            this.recordEngineError(params.ttsEngine, 'elevenlabs_tts', err);
+            return null;
+          }
+          // Model/tag rejection -> try next model in attempts (eleven_multilingual_v2)
+          continue;
+        }
+
+        const arrBuf = await res.arrayBuffer();
+        const buf = Buffer.from(arrBuf);
+        if (buf.length < 128) continue;
+
+        const cType = (res.headers.get('content-type') || '').toLowerCase();
+        const isWav = cType.includes('wav') || buf.subarray(0, 4).toString('ascii') === 'RIFF';
+        return {
+          audioBase64: buf.toString('base64'),
+          audioMimeType: isWav ? 'audio/wav' : 'audio/mpeg',
+          modelIdUsed: attempt.modelId,
+          tagApplied: attempt.modelId === 'eleven_v3' ? tagApplied : null,
+          fallbackUsed: attempt.isFallback,
+        };
+      } catch (err: any) {
+        clearTimeout(timer);
+        this.recordEngineError(params.ttsEngine, 'elevenlabs_tts', err);
       }
     }
 
@@ -1585,6 +1979,9 @@ export class ZaraAiOrchestrator {
     tierPlan?: 'standard' | 'pro';
     preferExpressive?: boolean;
     expressiveEmotion?: string;
+    emotionalVoiceEnabled?: boolean;
+    userText?: string;
+    language?: string;
   }): Promise<OrchestratedTtsResult> {
     const t0 = Date.now();
     const requestedEngine: TtsEngineId =
@@ -1593,213 +1990,295 @@ export class ZaraAiOrchestrator {
       params.tierPlan === 'standard' && !params.preferredTtsEngine
         ? 'custom_hunter_tts'
         : requestedEngine;
-    const preferExpressive = Boolean(params.preferExpressive) && ttsEngine !== 'custom_hunter_tts';
-    const expressiveEmotion = params.expressiveEmotion || 'calm';
-    const strippedText = this.stripVocalBurstTags(params.cleanText);
+    const emotionalVoiceEnabled = params.emotionalVoiceEnabled !== false;
+    const safeVoiceName =
+      params.voiceName === 'Kore' || params.voiceName === 'Aoede' ? params.voiceName : 'Zephyr';
 
-    const fullCacheKey = `${ttsEngine}:${preferExpressive ? expressiveEmotion : 'std'}:${params.cacheKey}`;
+    const baseCleanText = stripEmotionalAudioTags(this.stripVocalBurstTags(params.cleanText));
+    const detectedLanguage = detectReplyLanguage(baseCleanText, params.language);
+    const detectedEmotion = detectResponseEmotion({
+      replyText: baseCleanText,
+      userText: params.userText,
+      language: params.language,
+      loveMode: params.effectiveLove,
+      emotionHint: params.expressiveEmotion,
+    });
+    const { tagApplied } = applyElevenLabsAudioTags(
+      baseCleanText,
+      detectedEmotion,
+      emotionalVoiceEnabled
+    );
+
+    const customVoiceId = this.customVoiceRegistry.getActiveVoiceId();
+    const dramaPlan = getGeminiDramaSpeechPlan({
+      emotion: detectedEmotion,
+      language: detectedLanguage,
+      emotionalVoiceEnabled,
+      baseStylePrompt: params.stylePrompt,
+    });
+    const legacyBurstEmotion =
+      detectedEmotion === 'laughing' || detectedEmotion === 'happy' || detectedEmotion === 'excited'
+        ? 'khushi'
+        : detectedEmotion === 'fighting' || detectedEmotion === 'jealous'
+        ? 'ladai'
+        : detectedEmotion === 'angry'
+        ? 'gussa'
+        : detectedEmotion === 'sad' || detectedEmotion === 'crying' || detectedEmotion === 'whispering'
+        ? 'udaas'
+        : params.expressiveEmotion || 'calm';
+
+    const preferExpressive =
+      emotionalVoiceEnabled ||
+      (Boolean(params.preferExpressive) && ttsEngine !== 'custom_hunter_tts');
+
+    const fullCacheKey = `${ttsEngine}:custom=${customVoiceId || 'none'}:${
+      emotionalVoiceEnabled ? detectedEmotion : 'neutral'
+    }:${safeVoiceName}:${params.cacheKey}`;
     if (this.ttsAudioCache.has(fullCacheKey)) {
+      const unpacked = this.unpackCachedAudio(this.ttsAudioCache.get(fullCacheKey)!);
       return {
-        audioBase64: this.ttsAudioCache.get(fullCacheKey)!,
+        audioBase64: unpacked.base64,
+        audioMimeType: unpacked.mimeType,
         ttsEngineUsed: ttsEngine,
-        providerUsed: 'gemini-cache',
-        modelIdUsed: preferExpressive ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts',
+        providerUsed: 'tts-cache',
+        modelIdUsed: unpacked.mimeType === 'audio/mpeg' ? 'eleven_v3' : 'gemini-3.8-flash-tts',
         fallbackTriggered: false,
         latencyMs: Date.now() - t0,
+        detectedEmotion,
+        emotionalTagApplied: emotionalVoiceEnabled && unpacked.mimeType === 'audio/mpeg' ? tagApplied : null,
+        detectedLanguage,
       };
     }
 
-    // Optional Custom Hunter TTS HTTP Hook
-    if (process.env.HUNTER_TTS_API_URL && process.env.HUNTER_API_KEY) {
-      try {
-        const res = await fetch(process.env.HUNTER_TTS_API_URL, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${process.env.HUNTER_API_KEY}`,
-          },
-          body: JSON.stringify({
-            text: strippedText,
-            voiceName: params.voiceName,
-            engine: ttsEngine,
-          }),
-        });
-        if (res.ok) {
-          const d: any = await res.json();
-          if (typeof d?.audioBase64 === 'string' && d.audioBase64.length > 64) {
-            const latencyMs = Date.now() - t0;
-            this.recordEngineSuccess(ttsEngine, latencyMs, false);
-            return {
-              audioBase64: d.audioBase64,
-              ttsEngineUsed: ttsEngine,
-              providerUsed: 'hunter-custom',
-              modelIdUsed: ttsEngine,
-              fallbackTriggered: false,
-              latencyMs,
-            };
-          }
-        }
-      } catch (err: any) {
-        this.recordEngineError(ttsEngine, 'hunter_tts_custom', err);
-      }
+    // Deduplicate concurrent identical TTS synthesis requests
+    const existingFlight = this.ttsInFlightRequests.get(fullCacheKey);
+    if (existingFlight) {
+      return existingFlight;
     }
 
-    const chunks = this.splitTextIntoTtsChunks(strippedText, 1500);
-    if (chunks.length === 1) {
-      const single = await this.synthesizeSingleChunk(
-        chunks[0],
-        params.voiceName,
-        params.stylePrompt,
-        false,
-        ttsEngine,
-        preferExpressive,
-        expressiveEmotion
-      );
-      if (single && single.pcm.length > 0) {
-        const rampedPcm = this.applyPcmEdgeRamp(single.pcm, single.sampleRate, 6);
-        const wavB64 = this.pcmBufferToWavBase64(rampedPcm, single.sampleRate);
-        this.putTtsAudioCache(fullCacheKey, wavB64);
-        const latencyMs = Date.now() - t0;
-        this.recordEngineSuccess(ttsEngine, latencyMs, single.fallbackUsed);
-        return {
-          audioBase64: wavB64,
-          ttsEngineUsed: ttsEngine,
-          providerUsed: single.provider,
-          modelIdUsed: single.modelId,
-          fallbackTriggered: single.fallbackUsed,
-          latencyMs,
-        };
-      }
-    } else {
-      const results: Array<{
-        pcm: Buffer;
-        sampleRate: number;
-        modelId: string;
-        provider: string;
-        fallbackUsed: boolean;
-      } | null> = new Array(chunks.length).fill(null);
-      for (let i = 0; i < chunks.length; i += 4) {
-        const batch = chunks.slice(i, i + 4);
-        const settled = await Promise.all(
-          batch.map((ch, bIdx) =>
-            this.synthesizeSingleChunk(
-              ch,
-              params.voiceName,
-              params.stylePrompt,
-              false,
-              ttsEngine,
-              preferExpressive && i + bIdx === 0,
-              expressiveEmotion
-            )
-          )
-        );
-        for (let j = 0; j < settled.length; j++) {
-          results[i + j] = settled[j];
-        }
-      }
-      const valid = results.filter(
-        (
-          r
-        ): r is {
-          pcm: Buffer;
-          sampleRate: number;
-          modelId: string;
-          provider: string;
-          fallbackUsed: boolean;
-        } => Boolean(r && r.pcm.length > 0)
-      );
-      if (valid.length > 0) {
-        const targetRate = valid[0].sampleRate || 24000;
-        const pauseSamples = Math.round(targetRate * 0.065);
-        const pauseBuf = Buffer.alloc(pauseSamples * 2);
-        const stitched: Buffer[] = [];
-        valid.forEach((entry, idx) => {
-          if (idx > 0) stitched.push(pauseBuf);
-          stitched.push(this.applyPcmEdgeRamp(entry.pcm, entry.sampleRate || targetRate, 6));
+    const workPromise = (async (): Promise<OrchestratedTtsResult> => {
+      // 1A. Primary Replicated Pakistani Custom Voice via Gemini TTS (when configured & enabled)
+      if (customVoiceId && this.ai && process.env.GEMINI_API_KEY?.trim()) {
+        const customRes = await this.synthesizeGeminiVoiceChunks({
+          cleanText: baseCleanText,
+          safeVoiceName,
+          stylePrompt: dramaPlan.stylePrompt,
+          ttsEngine,
+          preferExpressive,
+          legacyBurstEmotion,
+          customVoiceId,
+          languageCode: dramaPlan.bcp47Language,
+          vocalBurstOverride: emotionalVoiceEnabled ? dramaPlan.vocalBurstPrefix : null,
         });
-        const wavB64 = this.pcmBufferToWavBase64(Buffer.concat(stitched), targetRate);
-        this.putTtsAudioCache(fullCacheKey, wavB64);
-        const latencyMs = Date.now() - t0;
-        this.recordEngineSuccess(ttsEngine, latencyMs, valid[0].fallbackUsed);
-        return {
-          audioBase64: wavB64,
-          ttsEngineUsed: ttsEngine,
-          providerUsed: valid[0].provider,
-          modelIdUsed: valid[0].modelId,
-          fallbackTriggered: valid[0].fallbackUsed,
-          latencyMs,
-        };
-      }
-    }
-
-    // OpenAI TTS fallback if configured
-    if (process.env.OPENAI_API_KEY && this.config.enabledEngines.openai !== false) {
-      try {
-        const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(
-          /\/+$/,
-          ''
-        );
-        const model = ttsEngine === 'hunter_tts_ultra_premium' ? 'tts-1-hd' : 'tts-1';
-        const res = await fetch(`${baseUrl}/audio/speech`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-          },
-          body: JSON.stringify({
-            model,
-            voice: 'nova',
-            input: params.cleanText,
-            response_format: 'wav',
-          }),
-        });
-        if (res.ok) {
-          const arrBuf = await res.arrayBuffer();
-          const wavB64 = Buffer.from(arrBuf).toString('base64');
+        if (customRes?.wavBase64) {
+          this.putTtsAudioCache(fullCacheKey, this.packCachedAudio(customRes.wavBase64, 'audio/wav'));
           const latencyMs = Date.now() - t0;
-          this.recordEngineSuccess(ttsEngine, latencyMs, true);
+          this.recordEngineSuccess(ttsEngine, latencyMs, customRes.fallbackUsed);
           return {
-            audioBase64: wavB64,
+            audioBase64: customRes.wavBase64,
+            audioMimeType: 'audio/wav',
             ttsEngineUsed: ttsEngine,
-            providerUsed: 'openai',
-            modelIdUsed: model,
-            fallbackTriggered: true,
+            providerUsed: 'gemini-custom-voice',
+            modelIdUsed: customRes.modelId,
+            fallbackTriggered: customRes.fallbackUsed,
             latencyMs,
+            detectedEmotion,
+            emotionalTagApplied:
+              emotionalVoiceEnabled && customRes.modelId === 'gemini-3.8-flash-tts'
+                ? dramaPlan.vocalBurstPrefix
+                : null,
+            detectedLanguage,
           };
         }
-      } catch (err: any) {
-        this.recordEngineError(ttsEngine, 'openai-tts', err);
       }
-    }
 
-    // Final Gemini 3.8 Live Speech Fallback
-    const liveWav = await this.generateZaraAudioViaLive(
-      params.cleanText,
-      params.voiceName,
-      params.effectiveLove
-    );
-    if (liveWav) {
-      this.putTtsAudioCache(fullCacheKey, liveWav);
-      const latencyMs = Date.now() - t0;
-      this.recordEngineSuccess(ttsEngine, latencyMs, true);
+      // 1B. ElevenLabs Natural Female Emotional Voice (Primary when no custom voice, Fallback when custom voice fails)
+      const elevenRes = await this.callElevenLabsTts({
+        cleanText: baseCleanText,
+        emotion: detectedEmotion,
+        emotionalVoiceEnabled,
+        ttsEngine,
+        timeoutMs: 9000,
+      });
+      if (elevenRes?.audioBase64) {
+        this.putTtsAudioCache(
+          fullCacheKey,
+          this.packCachedAudio(elevenRes.audioBase64, elevenRes.audioMimeType)
+        );
+        const latencyMs = Date.now() - t0;
+        const isFallback = Boolean(customVoiceId) || elevenRes.fallbackUsed;
+        this.recordEngineSuccess(ttsEngine, latencyMs, isFallback);
+        return {
+          audioBase64: elevenRes.audioBase64,
+          audioMimeType: elevenRes.audioMimeType,
+          ttsEngineUsed: ttsEngine,
+          providerUsed: 'elevenlabs',
+          modelIdUsed: elevenRes.modelIdUsed,
+          fallbackTriggered: isFallback,
+          latencyMs,
+          detectedEmotion,
+          emotionalTagApplied: elevenRes.tagApplied,
+          detectedLanguage,
+        };
+      }
+
+      // 2. Optional Custom Hunter TTS HTTP Hook
+      if (process.env.HUNTER_TTS_API_URL && process.env.HUNTER_API_KEY) {
+        try {
+          const res = await fetch(process.env.HUNTER_TTS_API_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${process.env.HUNTER_API_KEY}`,
+            },
+            body: JSON.stringify({
+              text: baseCleanText,
+              voiceName: safeVoiceName,
+              engine: ttsEngine,
+            }),
+          });
+          if (res.ok) {
+            const d: any = await res.json();
+            if (typeof d?.audioBase64 === 'string' && d.audioBase64.length > 64) {
+              const latencyMs = Date.now() - t0;
+              this.recordEngineSuccess(ttsEngine, latencyMs, true);
+              return {
+                audioBase64: d.audioBase64,
+                audioMimeType: 'audio/wav',
+                ttsEngineUsed: ttsEngine,
+                providerUsed: 'hunter-custom',
+                modelIdUsed: ttsEngine,
+                fallbackTriggered: true,
+                latencyMs,
+                detectedEmotion,
+                emotionalTagApplied: null,
+                detectedLanguage,
+              };
+            }
+          }
+        } catch (err: any) {
+          this.recordEngineError(ttsEngine, 'hunter_tts_custom', err);
+        }
+      }
+
+      // 3. Female Cloud Fallback (Gemini Prebuilt Female Neural Voices ONLY — never male!)
+      const prebuiltRes = await this.synthesizeGeminiVoiceChunks({
+        cleanText: baseCleanText,
+        safeVoiceName,
+        stylePrompt: dramaPlan.stylePrompt,
+        ttsEngine,
+        preferExpressive,
+        legacyBurstEmotion,
+        customVoiceId: null,
+        languageCode: dramaPlan.bcp47Language,
+        vocalBurstOverride: emotionalVoiceEnabled ? dramaPlan.vocalBurstPrefix : null,
+      });
+      if (prebuiltRes?.wavBase64) {
+        this.putTtsAudioCache(fullCacheKey, this.packCachedAudio(prebuiltRes.wavBase64, 'audio/wav'));
+        const latencyMs = Date.now() - t0;
+        this.recordEngineSuccess(ttsEngine, latencyMs, true);
+        return {
+          audioBase64: prebuiltRes.wavBase64,
+          audioMimeType: 'audio/wav',
+          ttsEngineUsed: ttsEngine,
+          providerUsed: prebuiltRes.provider,
+          modelIdUsed: prebuiltRes.modelId,
+          fallbackTriggered: true,
+          latencyMs,
+          detectedEmotion,
+          emotionalTagApplied: null,
+          detectedLanguage,
+        };
+      }
+
+      // 4. OpenAI Female ('nova') TTS fallback if configured
+      if (process.env.OPENAI_API_KEY && this.config.enabledEngines.openai !== false) {
+        try {
+          const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(
+            /\/+$/,
+            ''
+          );
+          const model = ttsEngine === 'hunter_tts_ultra_premium' ? 'tts-1-hd' : 'tts-1';
+          const res = await fetch(`${baseUrl}/audio/speech`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+            },
+            body: JSON.stringify({
+              model,
+              voice: 'nova',
+              input: baseCleanText,
+              response_format: 'wav',
+            }),
+          });
+          if (res.ok) {
+            const arrBuf = await res.arrayBuffer();
+            const wavB64 = Buffer.from(arrBuf).toString('base64');
+            const latencyMs = Date.now() - t0;
+            this.recordEngineSuccess(ttsEngine, latencyMs, true);
+            return {
+              audioBase64: wavB64,
+              audioMimeType: 'audio/wav',
+              ttsEngineUsed: ttsEngine,
+              providerUsed: 'openai',
+              modelIdUsed: model,
+              fallbackTriggered: true,
+              latencyMs,
+              detectedEmotion,
+              emotionalTagApplied: null,
+              detectedLanguage,
+            };
+          }
+        } catch (err: any) {
+          this.recordEngineError(ttsEngine, 'openai-tts', err);
+        }
+      }
+
+      // 5. Final Gemini Live Female Speech Fallback
+      const liveWav = await this.generateZaraAudioViaLive(
+        baseCleanText,
+        safeVoiceName,
+        params.effectiveLove
+      );
+      if (liveWav) {
+        this.putTtsAudioCache(fullCacheKey, this.packCachedAudio(liveWav, 'audio/wav'));
+        const latencyMs = Date.now() - t0;
+        this.recordEngineSuccess(ttsEngine, latencyMs, true);
+        return {
+          audioBase64: liveWav,
+          audioMimeType: 'audio/wav',
+          ttsEngineUsed: ttsEngine,
+          providerUsed: 'gemini-live',
+          modelIdUsed: 'gemini-3.8-live',
+          fallbackTriggered: true,
+          latencyMs,
+          detectedEmotion,
+          emotionalTagApplied: null,
+          detectedLanguage,
+        };
+      }
+
+      // 6. Client Android TextToSpeech / Offline Female Fallback
       return {
-        audioBase64: liveWav,
+        audioBase64: null,
         ttsEngineUsed: ttsEngine,
-        providerUsed: 'gemini-live',
-        modelIdUsed: 'gemini-3.8-live',
+        providerUsed: 'android-tts-fallback',
+        modelIdUsed: 'none',
         fallbackTriggered: true,
-        latencyMs,
+        latencyMs: Date.now() - t0,
+        detectedEmotion,
+        emotionalTagApplied: null,
+        detectedLanguage,
       };
-    }
+    })();
 
-    return {
-      audioBase64: null,
-      ttsEngineUsed: ttsEngine,
-      providerUsed: 'browser-fallback',
-      modelIdUsed: 'none',
-      fallbackTriggered: true,
-      latencyMs: Date.now() - t0,
-    };
+    this.ttsInFlightRequests.set(fullCacheKey, workPromise);
+    try {
+      return await workPromise;
+    } finally {
+      this.ttsInFlightRequests.delete(fullCacheKey);
+    }
   }
 
   public async testEngine(engineId: AllAiSystemId): Promise<AiOrchestratorTestResult> {

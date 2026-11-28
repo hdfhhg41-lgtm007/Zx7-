@@ -179,6 +179,17 @@ class MainActivity : AppCompatActivity() {
                     val running = intent.getBooleanExtra(ZaraBridgeContract.EXTRA_RUNNING, false)
                     dispatchJsCallback("window.onZaraForegroundVoiceStateChange && window.onZaraForegroundVoiceStateChange($running);")
                 }
+                ZaraBridgeContract.ACTION_MEDIA_CONTROL -> {
+                    val mediaAction = (intent.getStringExtra(ZaraBridgeContract.EXTRA_MEDIA_ACTION) ?: "stop")
+                        .replace("'", "")
+                    if (mediaAction == "pause" || mediaAction == "stop") {
+                        try {
+                            nativeTts?.stop()
+                        } catch (_: Exception) {
+                        }
+                    }
+                    dispatchJsCallback("window.onAssistantMediaControl && window.onAssistantMediaControl('$mediaAction');")
+                }
             }
         }
     }
@@ -476,6 +487,7 @@ class MainActivity : AppCompatActivity() {
             addAction(ZaraWakeWordService.ACTION_WAKE_WORD_DETECTED)
             addAction(ZaraAccessibilityService.ACTION_ACCESSIBILITY_STATE)
             addAction(ZaraBridgeContract.ACTION_FOREGROUND_VOICE_STATE)
+            addAction(ZaraBridgeContract.ACTION_MEDIA_CONTROL)
             addAction(Intent.ACTION_BATTERY_CHANGED)
         }
         ContextCompat.registerReceiver(
@@ -1078,11 +1090,35 @@ class MainActivity : AppCompatActivity() {
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     nativeTts?.setLanguage(Locale.US)
                 }
+                // Select natural female voice if available for the requested language (never prefer male voice)
+                try {
+                    val voices = nativeTts?.voices
+                    if (voices != null && voices.isNotEmpty()) {
+                        val langPrefix = locale.language.lowercase(Locale.ROOT)
+                        val femaleHints = listOf("female", "-f-", "#female", "sfg", "hif", "urf", "enf", "sangeeta", "lekha", "samantha", "karen", "victoria", "neural")
+                        val maleHints = listOf("male", "-m-", "#male", "iom", "hie", "urm", "david", "daniel", "alex", "fred", "rishi")
+                        val candidates = voices.filter { v ->
+                            val vLang = v.locale?.language?.lowercase(Locale.ROOT) ?: ""
+                            vLang == langPrefix || (langPrefix == "ur" && vLang == "hi")
+                        }
+                        val bestFemale = candidates.firstOrNull { v ->
+                            val n = v.name.lowercase(Locale.ROOT)
+                            femaleHints.any { n.contains(it) } && maleHints.none { n.contains(it) }
+                        } ?: candidates.firstOrNull { v ->
+                            val n = v.name.lowercase(Locale.ROOT)
+                            maleHints.none { n.contains(it) }
+                        }
+                        if (bestFemale != null) {
+                            nativeTts?.voice = bestFemale
+                        }
+                    }
+                } catch (_: Exception) {
+                }
                 val params = Bundle().apply {
                     putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
                     putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
                 }
-                nativeTts?.speak(clean, TextToSpeech.QUEUE_FLUSH, params, "zara_tts_${System.currentTimeMillis()}")
+                nativeTts?.speak(clean, TextToSpeech.QUEUE_FLUSH, params, "assistant_tts_${System.currentTimeMillis()}")
                 true
             } catch (_: Exception) {
                 false
@@ -1093,6 +1129,22 @@ class MainActivity : AppCompatActivity() {
         fun stopNativeTts(): Boolean {
             return try {
                 nativeTts?.stop()
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun syncMediaPlaybackNotification(state: String, title: String, subtitle: String): Boolean {
+            return try {
+                val svc = Intent(this@MainActivity, ZaraForegroundVoiceService::class.java).apply {
+                    action = ZaraBridgeContract.ACTION_MEDIA_PLAYBACK_SYNC
+                    putExtra(ZaraBridgeContract.EXTRA_MEDIA_STATE, state)
+                    putExtra(ZaraBridgeContract.EXTRA_MEDIA_TITLE, title)
+                    putExtra(ZaraBridgeContract.EXTRA_MEDIA_SUBTITLE, subtitle)
+                }
+                ContextCompat.startForegroundService(this@MainActivity, svc)
                 true
             } catch (_: Exception) {
                 false

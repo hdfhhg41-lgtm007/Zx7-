@@ -2,9 +2,11 @@
 
 import { fetchWithContainerWakeup } from './chatVaultPersistence';
 import { getOwnerAuthHeaders, getOwnerAuthSnapshot } from './ownerAuthService';
-import { getVoiceGenderFromName, TtsEngineId, ZaraEmotionMode } from '../types';
+import { CustomVoiceStatus, TtsEngineId, ZaraEmotionMode } from '../types';
 
 type SpeakingListener = (isSpeaking: boolean) => void;
+export type AssistantPlaybackState = 'playing' | 'paused' | 'stopped';
+type PlaybackStateListener = (state: AssistantPlaybackState) => void;
 
 export interface VoiceNoticeEvent {
   available: boolean;
@@ -12,6 +14,13 @@ export interface VoiceNoticeEvent {
   lang?: string;
 }
 type VoiceNoticeListener = (event: VoiceNoticeEvent) => void;
+
+const EMOTIONAL_TAG_REGEX =
+  /\[(?:happy|laugh|laughs|laughing|chuckles|giggles|angry|fighting|jealous|sad|crying|sighs|loving|caring|warmly|excited|surprised|gasps|curious|whisper|whispers|whispering|calm)\]|\<\s*(?:laugh|breath|sigh|gasp|chuckle|giggle)\s*\>/gi;
+
+function stripVoiceTags(text: string): string {
+  return (text || '').replace(EMOTIONAL_TAG_REGEX, ' ').replace(/\s+/g, ' ').trim();
+}
 
 // Build a 2.5-second sub-audible RIFF WAV carrier so Android/iOS never revokes Lock-Screen & Background AudioFocus
 function buildSilentKeepAliveWavUri(): string {
@@ -81,12 +90,22 @@ class AudioManager {
 
   private safetyTimer: number | null = null;
   private isSpeaking = false;
+  private playbackState: AssistantPlaybackState = 'stopped';
+  private playbackStateListeners = new Set<PlaybackStateListener>();
+  private lastSpokenText = '';
+  private lastSpokenLabel = '';
+  private lastSpokenOptions: Record<string, any> | undefined = undefined;
   private speakStartTime = 0;
   private lastSpeakEndTime = 0;
   private isUnlocked = false;
   private activePlaybackId = 0;
   private preferredTtsEngine: TtsEngineId = 'hunter_tts_ultra_premium';
-  private ttsMemoryCache = new Map<string, string>();
+  private emotionalVoiceDefault = true;
+  private ttsMemoryCache = new Map<string, { audio: string; mimeType: 'audio/wav' | 'audio/mpeg' }>();
+  private ttsInFlightMap = new Map<
+    string,
+    Promise<{ audio: string; mimeType: 'audio/wav' | 'audio/mpeg' } | null>
+  >();
   private listeners = new Set<SpeakingListener>();
 
   setPreferredTtsEngine(engine: TtsEngineId) {
@@ -95,6 +114,70 @@ class AudioManager {
 
   getPreferredTtsEngine(): TtsEngineId {
     return this.preferredTtsEngine;
+  }
+
+  setEmotionalVoiceEnabled(enabled: boolean) {
+    this.emotionalVoiceDefault = Boolean(enabled);
+  }
+
+  getEmotionalVoiceEnabled(): boolean {
+    return this.emotionalVoiceDefault;
+  }
+
+  clearLocalTtsCache() {
+    this.ttsMemoryCache.clear();
+    this.ttsInFlightMap.clear();
+  }
+
+  getPlaybackState(): AssistantPlaybackState {
+    return this.playbackState;
+  }
+
+  subscribePlaybackState(fn: PlaybackStateListener): () => void {
+    this.playbackStateListeners.add(fn);
+    fn(this.playbackState);
+    return () => {
+      this.playbackStateListeners.delete(fn);
+    };
+  }
+
+  private setPlaybackState(state: AssistantPlaybackState, label?: string) {
+    this.playbackState = state;
+    if (label) {
+      this.lastSpokenLabel = label;
+    }
+    this.playbackStateListeners.forEach((fn) => {
+      try {
+        fn(state);
+      } catch {}
+    });
+
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.playbackState =
+          state === 'playing' ? 'playing' : state === 'paused' ? 'paused' : 'none';
+      } catch {}
+    }
+
+    try {
+      const bridge = (window as any)?.ZaraAndroidBridge;
+      if (bridge?.syncMediaPlaybackNotification) {
+        const title =
+          state === 'playing'
+            ? 'AI Assistant Speaking'
+            : state === 'paused'
+            ? 'AI Assistant Paused'
+            : 'AI Assistant Voice Ready';
+        const subtitle =
+          this.lastSpokenLabel ||
+          (state === 'playing'
+            ? 'Natural Female Emotional Voice Active'
+            : state === 'paused'
+            ? 'Tap Resume to continue playback'
+            : 'Voice playback idle');
+        bridge.syncMediaPlaybackNotification(state, title, subtitle.slice(0, 90));
+      }
+    } catch {}
   }
 
   constructor() {
@@ -116,6 +199,26 @@ class AudioManager {
       };
       window.addEventListener('focus', handleAutoWake);
       window.addEventListener('pageshow', handleAutoWake);
+
+      window.addEventListener('assistant-media-control', (evt: any) => {
+        const action = String(evt?.detail?.action || '').toLowerCase();
+        if (action === 'pause') {
+          this.pauseAudio();
+        } else if (action === 'resume' || action === 'play') {
+          this.playOrResumeAudio();
+        } else if (action === 'stop') {
+          this.stopAudio(true);
+        }
+      });
+
+      if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+        try {
+          const ms = navigator.mediaSession;
+          ms.setActionHandler('play', () => this.playOrResumeAudio());
+          ms.setActionHandler('pause', () => this.pauseAudio());
+          ms.setActionHandler('stop', () => this.stopAudio(true));
+        } catch {}
+      }
 
       // Attempt immediate auto-unlock on launch (succeeds automatically in installed Android PWAs / WebAPKs!)
       window.setTimeout(() => {
@@ -151,7 +254,7 @@ class AudioManager {
   public ensureSpeakerAudioRoute() {
     this.ensureNativeSpeakerRoute();
     try {
-      if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      if (this.audioCtx && this.audioCtx.state === 'suspended' && this.playbackState !== 'paused') {
         this.audioCtx.resume().catch(() => {});
       }
     } catch {}
@@ -172,6 +275,11 @@ class AudioManager {
         this.speakStartTime = 0;
       }
       this.isSpeaking = val;
+      if (val) {
+        this.setPlaybackState('playing');
+      } else if (this.playbackState !== 'paused') {
+        this.setPlaybackState('stopped');
+      }
       this.listeners.forEach((fn) => {
         try {
           fn(val);
@@ -342,15 +450,15 @@ class AudioManager {
       if (typeof MediaMetadata !== 'undefined') {
         ms.metadata = new MediaMetadata({
           title: title.slice(0, 90),
-          artist: subtitle ? subtitle.slice(0, 90) : 'Zara AI · Background Voice',
-          album: 'Zara Voice Companion',
+          artist: subtitle ? subtitle.slice(0, 90) : 'AI Assistant · Voice Playback',
+          album: 'AI Voice Companion',
           artwork: [
             { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
             { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
           ],
         });
       }
-      ms.playbackState = 'playing';
+      ms.playbackState = this.playbackState === 'paused' ? 'paused' : 'playing';
     } catch {}
   }
 
@@ -473,90 +581,11 @@ class AudioManager {
     }
   }
 
+  // UI/mic tap oscillator chimes disabled so taps and background listening remain completely silent
   playChime(
-    type: 'activate' | 'heart' | 'blush' | 'tap' | 'message' | 'call_connect' | 'call_end'
+    _type: 'activate' | 'heart' | 'blush' | 'tap' | 'message' | 'call_connect' | 'call_end'
   ) {
-    try {
-      const ctx = this.getAudioContext();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      const now = ctx.currentTime;
-
-      if (type === 'activate') {
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(440, now);
-        osc.frequency.exponentialRampToValueAtTime(880, now + 0.22);
-        gain.gain.setValueAtTime(0.11, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-        osc.start(now);
-        osc.stop(now + 0.3);
-      } else if (type === 'call_connect') {
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(523.25, now);
-        osc.frequency.setValueAtTime(659.25, now + 0.12);
-        osc.frequency.setValueAtTime(783.99, now + 0.24);
-        gain.gain.setValueAtTime(0.12, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-        osc.start(now);
-        osc.stop(now + 0.45);
-      } else if (type === 'call_end') {
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(480, now);
-        osc.frequency.exponentialRampToValueAtTime(260, now + 0.25);
-        gain.gain.setValueAtTime(0.12, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-        osc.start(now);
-        osc.stop(now + 0.28);
-      } else if (type === 'heart') {
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(140, now);
-        osc.frequency.exponentialRampToValueAtTime(60, now + 0.12);
-        gain.gain.setValueAtTime(0.22, now);
-        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
-        osc.start(now);
-        osc.stop(now + 0.15);
-
-        const osc2 = ctx.createOscillator();
-        const gain2 = ctx.createGain();
-        osc2.connect(gain2);
-        gain2.connect(ctx.destination);
-        osc2.type = 'triangle';
-        osc2.frequency.setValueAtTime(130, now + 0.18);
-        osc2.frequency.exponentialRampToValueAtTime(50, now + 0.35);
-        gain2.gain.setValueAtTime(0.18, now + 0.18);
-        gain2.gain.exponentialRampToValueAtTime(0.01, now + 0.38);
-        osc2.start(now + 0.18);
-        osc2.stop(now + 0.38);
-      } else if (type === 'blush') {
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(784, now);
-        osc.frequency.exponentialRampToValueAtTime(1046.5, now + 0.2);
-        gain.gain.setValueAtTime(0.09, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-        osc.start(now);
-        osc.stop(now + 0.35);
-      } else if (type === 'tap') {
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(520, now);
-        gain.gain.setValueAtTime(0.05, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
-        osc.start(now);
-        osc.stop(now + 0.07);
-      } else if (type === 'message') {
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(587.33, now);
-        osc.frequency.exponentialRampToValueAtTime(880, now + 0.15);
-        gain.gain.setValueAtTime(0.09, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-        osc.start(now);
-        osc.stop(now + 0.28);
-      }
-    } catch {
-      // ignore
-    }
+    return;
   }
 
   clearLiveQueue() {
@@ -710,8 +739,93 @@ class AudioManager {
     }
   }
 
+  pauseAudio(): boolean {
+    if (this.playbackState !== 'playing') return false;
+    this.setPlaybackState('paused');
+    if (this.currentAudio) {
+      try {
+        this.currentAudio.pause();
+      } catch {}
+    }
+    if (this.audioCtx && this.audioCtx.state === 'running') {
+      try {
+        this.audioCtx.suspend().catch(() => {});
+      } catch {}
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        if (window.speechSynthesis.speaking) {
+          window.speechSynthesis.pause();
+        }
+      } catch {}
+    }
+    try {
+      (window as any)?.ZaraAndroidBridge?.stopNativeTts?.();
+    } catch {}
+    this.isSpeaking = false;
+    this.listeners.forEach((fn) => {
+      try {
+        fn(false);
+      } catch {}
+    });
+    return true;
+  }
+
+  resumeAudio(): boolean {
+    if (this.playbackState !== 'paused') return false;
+    this.ensureNativeSpeakerRoute();
+    this.setPlaybackState('playing');
+    if (this.currentAudio && this.currentAudio.paused) {
+      this.currentAudio.play().catch(() => {});
+      this.isSpeaking = true;
+      this.listeners.forEach((fn) => {
+        try {
+          fn(true);
+        } catch {}
+      });
+      return true;
+    }
+    if (this.audioCtx && this.audioCtx.state === 'suspended' && this.currentSource) {
+      this.audioCtx.resume().catch(() => {});
+      this.isSpeaking = true;
+      this.listeners.forEach((fn) => {
+        try {
+          fn(true);
+        } catch {}
+      });
+      return true;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+          this.isSpeaking = true;
+          this.listeners.forEach((fn) => {
+            try {
+              fn(true);
+            } catch {}
+          });
+          return true;
+        }
+      } catch {}
+    }
+    return false;
+  }
+
+  async playOrResumeAudio(): Promise<boolean> {
+    if (this.playbackState === 'paused' && this.resumeAudio()) {
+      return true;
+    }
+    if (this.lastSpokenText) {
+      await this.speakText(this.lastSpokenText, this.lastSpokenOptions);
+      return true;
+    }
+    return false;
+  }
+
   stopAudio(clearEchoTail = false) {
     this.activePlaybackId += 1;
+    this.playbackState = 'stopped';
     this.clearLiveQueue();
 
     if (this.safetyTimer !== null) {
@@ -726,6 +840,10 @@ class AudioManager {
         this.currentSource.disconnect();
       } catch {}
       this.currentSource = null;
+    }
+
+    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
     }
 
     if (this.currentAudio) {
@@ -760,6 +878,7 @@ class AudioManager {
     }
 
     this.setSpeakingState(false);
+    this.setPlaybackState('stopped');
     if (clearEchoTail) {
       this.lastSpeakEndTime = 0;
     }
@@ -781,10 +900,11 @@ class AudioManager {
     rate: number,
     spokenLabel?: string,
     onStart?: () => void,
-    onEnd?: () => void
+    onEnd?: () => void,
+    mimeType: 'audio/wav' | 'audio/mpeg' = 'audio/wav'
   ): Promise<boolean> {
     try {
-      const blob = new Blob([rawBuffer], { type: 'audio/wav' });
+      const blob = new Blob([rawBuffer], { type: mimeType });
       const blobUrl = URL.createObjectURL(blob);
       this.bgSafeBlobUrl = blobUrl;
 
@@ -804,7 +924,8 @@ class AudioManager {
       this.currentAudio = audio;
       this.setSpeakingState(true);
       if (spokenLabel) {
-        this.updateLockScreenMetadata('Zara Replying', spokenLabel);
+        this.updateLockScreenMetadata('AI Assistant Voice', spokenLabel);
+        this.setPlaybackState('playing', spokenLabel);
       }
       onStart?.();
 
@@ -824,9 +945,9 @@ class AudioManager {
           }
           if (this.currentAudio === audio) {
             this.currentAudio = null;
+            this.playbackState = 'stopped';
             this.setSpeakingState(false);
           }
-          // Immediately hand the element back to the sub-audible keep-alive loop so Lock-Screen AudioFocus never drops!
           if (this.keepAliveHoldEnabled) {
             this.restoreSilentKeepAliveLoop();
           }
@@ -836,10 +957,12 @@ class AudioManager {
 
         audio.onended = () => complete(true);
         audio.onerror = () => complete(false);
-        // 24kHz 16-bit mono WAV = 48,000 bytes/sec; compute generous timeout so long replies never cut off!
-        const estDurationMs = Math.ceil((Math.max(0, rawBuffer.byteLength - 44) / 48000 / rate) * 1000);
-        const safeTimeoutMs = Math.min(240000, Math.max(30000, estDurationMs + 8000));
-        this.safetyTimer = window.setTimeout(() => complete(true), safeTimeoutMs);
+        const bytesPerSec = mimeType === 'audio/mpeg' ? 16000 : 48000;
+        const estDurationMs = Math.ceil((Math.max(0, rawBuffer.byteLength - 44) / bytesPerSec / rate) * 1000);
+        const safeTimeoutMs = Math.min(240000, Math.max(30000, estDurationMs + 12000));
+        this.safetyTimer = window.setTimeout(() => {
+          if (this.playbackState !== 'paused') complete(true);
+        }, safeTimeoutMs);
         audio.play().catch(() => complete(false));
       });
     } catch {
@@ -853,26 +976,27 @@ class AudioManager {
     }
   }
 
-  // Play Gemini Neural WAV base64 — uses clean WebAudio with limiter/de-clicking when foregrounded, or Lock-Screen Media Channel when hidden
+  // Play Neural MP3/WAV base64 — uses HTMLAudio when screen is hidden (supports lock-screen & pause/resume seamlessly)
   async playAudioBase64(
-    base64Wav: string,
+    base64Audio: string,
     playbackRate = 1.0,
     onStart?: () => void,
     onEnd?: () => void,
-    spokenLabel?: string
+    spokenLabel?: string,
+    mimeType: 'audio/wav' | 'audio/mpeg' = 'audio/wav'
   ): Promise<boolean> {
-    if (!base64Wav) return false;
+    if (!base64Audio) return false;
     this.stopAudio();
     this.ensureNativeSpeakerRoute();
     const playbackId = this.activePlaybackId;
-    const rate = Math.max(0.85, Math.min(1.18, playbackRate || 1.0));
+    const rate = Math.max(0.85, Math.min(1.25, playbackRate || 1.03));
     const isScreenHidden =
       typeof document !== 'undefined' &&
       (document.visibilityState === 'hidden' || !document.hasFocus?.());
 
+    const rawBuffer = this.base64ToArrayBuffer(base64Audio);
     if (isScreenHidden) {
-      const rawBuffer = this.base64ToArrayBuffer(base64Wav);
-      return this.playViaHtmlAudioElement(rawBuffer, rate, spokenLabel, onStart, onEnd);
+      return this.playViaHtmlAudioElement(rawBuffer, rate, spokenLabel, onStart, onEnd, mimeType);
     }
 
     try {
@@ -890,16 +1014,14 @@ class AudioManager {
       }
 
       if (ctx.state === 'running') {
-        // Pause silent keep-alive WAV element during active WebAudio TTS playback so Android audio mixer never crackles/chops
         if (this.bgSafeAudio && !this.isPlayingReplyOnBgChannel && !this.bgSafeAudio.paused) {
           try {
             this.bgSafeAudio.pause();
           } catch {}
-          await new Promise((resolve) => window.setTimeout(resolve, 35));
+          await new Promise((resolve) => window.setTimeout(resolve, 25));
         }
 
         const masterIn = this.getMasterInputNode();
-        const rawBuffer = this.base64ToArrayBuffer(base64Wav);
         const audioBuffer = await ctx.decodeAudioData(rawBuffer.slice(0));
 
         if (playbackId !== this.activePlaybackId) {
@@ -915,16 +1037,22 @@ class AudioManager {
         source.playbackRate.value = rate;
 
         const gainNode = ctx.createGain();
-        gainNode.gain.value = 0.95;
+        gainNode.gain.value = 0.96;
         source.connect(gainNode);
         gainNode.connect(masterIn);
 
         this.currentSource = source;
+        if (spokenLabel) {
+          this.updateLockScreenMetadata('AI Assistant Voice', spokenLabel);
+          this.lastSpokenLabel = spokenLabel;
+        }
         this.setSpeakingState(true);
         onStart?.();
 
         return await new Promise<boolean>((resolve) => {
           let finished = false;
+          let pausedAccumulatedMs = 0;
+          let pausedAtMs = 0;
           let progressGuardId: number | null = null;
           const finishOnce = () => {
             if (finished) return;
@@ -944,6 +1072,7 @@ class AudioManager {
                 gainNode.disconnect();
               } catch {}
               this.currentSource = null;
+              this.playbackState = 'stopped';
               this.setSpeakingState(false);
             }
             if (this.keepAliveHoldEnabled && playbackId === this.activePlaybackId) {
@@ -956,11 +1085,23 @@ class AudioManager {
           source.onended = finishOnce;
           const actualDurSec = audioBuffer.duration / rate;
           const startCtxTime = ctx.currentTime + 0.025;
-          // Generous fallback timeout + AudioContext clock verification so Bluetooth/hardware latency never truncates speech
-          const durationMs = Math.ceil(actualDurSec * 1000) + 7500;
-          this.safetyTimer = window.setTimeout(finishOnce, durationMs);
+          const durationMs = Math.ceil(actualDurSec * 1000) + 12000;
+          this.safetyTimer = window.setTimeout(() => {
+            if (this.playbackState !== 'paused') finishOnce();
+          }, durationMs);
           progressGuardId = window.setInterval(() => {
-            if (ctx.state === 'running' && ctx.currentTime - startCtxTime > actualDurSec + 3.8) {
+            if (this.playbackState === 'paused') {
+              if (!pausedAtMs) pausedAtMs = Date.now();
+              return;
+            }
+            if (pausedAtMs > 0) {
+              pausedAccumulatedMs += Date.now() - pausedAtMs;
+              pausedAtMs = 0;
+            }
+            if (
+              ctx.state === 'running' &&
+              ctx.currentTime - startCtxTime > actualDurSec + 4.5 + pausedAccumulatedMs / 1000
+            ) {
               finishOnce();
             }
           }, 500);
@@ -976,33 +1117,94 @@ class AudioManager {
       onEnd?.();
       return true;
     }
-    const rawBuffer = this.base64ToArrayBuffer(base64Wav);
-    return this.playViaHtmlAudioElement(rawBuffer, rate, spokenLabel, onStart, onEnd);
+    return this.playViaHtmlAudioElement(rawBuffer, rate, spokenLabel, onStart, onEnd, mimeType);
   }
 
-  private maybeShowBackgroundReplyNotification(text: string) {
-    if (typeof document === 'undefined' || typeof window === 'undefined') return;
-    if (document.visibilityState !== 'hidden') return;
-    if (!('Notification' in window) || Notification.permission !== 'granted') return;
-    try {
-      const clean = text.replace(/[*_~`#]/g, '').trim();
-      if (!clean) return;
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.ready
-          .then((reg) => {
-            reg.showNotification('Zara Replied', {
-              body: clean.slice(0, 140),
-              icon: '/pwa-192x192.png',
-              tag: 'zara-voice-reply',
-              silent: true,
-            });
-          })
-          .catch(() => {});
+  private maybeShowBackgroundReplyNotification(_text: string) {
+    // Disabled redundant popup/notification chime spam during background voice playback
+    return;
+  }
+
+  private async fetchTtsWithDeduplication(payload: {
+    text: string;
+    userText?: string;
+    voiceName: string;
+    language: string;
+    loveMode: boolean;
+    romanceIntensity: string;
+    emotionMode: ZaraEmotionMode;
+    ttsEngine: TtsEngineId;
+    emotionalVoiceEnabled: boolean;
+  }): Promise<{ audio: string; mimeType: 'audio/wav' | 'audio/mpeg' } | null> {
+    const clean = stripVoiceTags(payload.text);
+    if (!clean) return null;
+    const cacheKey = `${payload.voiceName}:${payload.language}:${payload.emotionalVoiceEnabled ? 'emo' : 'flat'}:${payload.emotionMode}:${payload.loveMode ? '1' : '0'}:${clean}`;
+
+    if (clean.length <= 1500 && this.ttsMemoryCache.has(cacheKey)) {
+      return this.ttsMemoryCache.get(cacheKey)!;
+    }
+
+    const inFlight = this.ttsInFlightMap.get(cacheKey);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const reqPromise = (async (): Promise<{ audio: string; mimeType: 'audio/wav' | 'audio/mpeg' } | null> => {
+      try {
+        const authHeaders = await getOwnerAuthHeaders();
+        const res = await fetchWithContainerWakeup(
+          '/api/tts',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...authHeaders,
+            },
+            body: JSON.stringify({
+              text: clean,
+              userText: payload.userText || '',
+              voiceName: payload.voiceName,
+              language: payload.language,
+              loveMode: payload.loveMode,
+              romanceIntensity: payload.romanceIntensity,
+              emotionMode: payload.emotionMode,
+              ttsEngine: payload.ttsEngine,
+              emotionalVoiceEnabled: payload.emotionalVoiceEnabled,
+            }),
+          },
+          { maxWakeRetries: 1 }
+        );
+
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (!data.audio || data.fallback) return null;
+
+        const mimeType: 'audio/wav' | 'audio/mpeg' =
+          data.audioMimeType === 'audio/mpeg' || data.format === 'mp3' ? 'audio/mpeg' : 'audio/wav';
+        const result = { audio: data.audio as string, mimeType };
+
+        if (clean.length <= 1500) {
+          if (this.ttsMemoryCache.size >= 40) {
+            const firstKey = this.ttsMemoryCache.keys().next().value;
+            if (firstKey) this.ttsMemoryCache.delete(firstKey);
+          }
+          this.ttsMemoryCache.set(cacheKey, result);
+        }
+        return result;
+      } catch {
+        return null;
       }
-    } catch {}
+    })();
+
+    this.ttsInFlightMap.set(cacheKey, reqPromise);
+    try {
+      return await reqPromise;
+    } finally {
+      this.ttsInFlightMap.delete(cacheKey);
+    }
   }
 
-  // Convert any text message to a playable & downloadable Neural WAV Blob URL (supports Female & Male Pakistani voices)
+  // Convert any text message to a playable & downloadable Female Neural Blob URL
   async synthesizeVoiceAudio(
     text: string,
     options?: {
@@ -1012,47 +1214,40 @@ class AudioManager {
       romanceIntensity?: string;
       emotionMode?: ZaraEmotionMode;
       ttsEngine?: TtsEngineId;
+      emotionalVoiceEnabled?: boolean;
+      userText?: string;
     }
   ): Promise<{ blobUrl: string; base64Wav: string; filename: string } | null> {
-    const clean = text.trim();
+    const clean = stripVoiceTags(text);
     if (!clean) return null;
     try {
       const ownerSnap = getOwnerAuthSnapshot();
       const verifiedOwner = ownerSnap.isOwnerVerified;
-      const authHeaders = await getOwnerAuthHeaders();
-      const voiceName = options?.voiceName || 'Zephyr';
+      const rawVoice = options?.voiceName || 'Zephyr';
+      const femaleVoice = rawVoice === 'Kore' || rawVoice === 'Aoede' ? rawVoice : 'Zephyr';
 
-      const res = await fetchWithContainerWakeup(
-        '/api/tts',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...authHeaders,
-          },
-          body: JSON.stringify({
-            text: clean,
-            voiceName,
-            language: options?.language || 'auto',
-            loveMode: verifiedOwner ? (options?.loveMode ?? true) : false,
-            romanceIntensity: verifiedOwner ? (options?.romanceIntensity || 'bold') : 'calm',
-            emotionMode: verifiedOwner ? (options?.emotionMode || 'apnapan') : 'calm',
-            ttsEngine: options?.ttsEngine || this.preferredTtsEngine,
-          }),
-        },
-        { maxWakeRetries: 2 }
-      );
+      const synth = await this.fetchTtsWithDeduplication({
+        text: clean,
+        userText: options?.userText,
+        voiceName: femaleVoice,
+        language: options?.language || 'auto',
+        loveMode: verifiedOwner ? (options?.loveMode ?? true) : false,
+        romanceIntensity: verifiedOwner ? (options?.romanceIntensity || 'bold') : 'calm',
+        emotionMode: verifiedOwner ? (options?.emotionMode || 'apnapan') : 'calm',
+        ttsEngine: options?.ttsEngine || this.preferredTtsEngine,
+        emotionalVoiceEnabled:
+          options?.emotionalVoiceEnabled !== undefined
+            ? options.emotionalVoiceEnabled
+            : this.emotionalVoiceDefault,
+      });
+      if (!synth?.audio) return null;
 
-      if (!res.ok) return null;
-      const data = await res.json();
-      if (!data.audio || data.fallback) return null;
-
-      const rawBuffer = this.base64ToArrayBuffer(data.audio);
-      const blob = new Blob([rawBuffer], { type: 'audio/wav' });
+      const rawBuffer = this.base64ToArrayBuffer(synth.audio);
+      const blob = new Blob([rawBuffer], { type: synth.mimeType });
       const blobUrl = URL.createObjectURL(blob);
-      const gender = getVoiceGenderFromName(voiceName);
-      const filename = `zara-${gender}-${voiceName.toLowerCase()}-${Date.now()}.wav`;
-      return { blobUrl, base64Wav: data.audio, filename };
+      const ext = synth.mimeType === 'audio/mpeg' ? 'mp3' : 'wav';
+      const filename = `ai-assistant-female-${femaleVoice.toLowerCase()}-${Date.now()}.${ext}`;
+      return { blobUrl, base64Wav: synth.audio, filename };
     } catch {
       return null;
     }
@@ -1069,12 +1264,15 @@ class AudioManager {
       romanceIntensity?: string;
       emotionMode?: ZaraEmotionMode;
       ttsEngine?: TtsEngineId;
+      emotionalVoiceEnabled?: boolean;
+      audioMimeType?: 'audio/wav' | 'audio/mpeg';
+      userText?: string;
       base64Audio?: string | null;
       onStart?: () => void;
       onEnd?: () => void;
     }
   ): Promise<void> {
-    const cleanCheck = (text || '').trim();
+    const cleanCheck = stripVoiceTags(text || '');
     if (!cleanCheck && !options?.base64Audio) {
       options?.onEnd?.();
       return;
@@ -1082,87 +1280,60 @@ class AudioManager {
     this.stopAudio();
     this.ensureNativeSpeakerRoute();
     const myPlaybackId = this.activePlaybackId;
-    const rate = options?.rate ?? 1.0;
-    const voiceName = options?.voiceName || 'Zephyr';
+    const rate = options?.rate ?? 1.04;
+    const rawVoice = options?.voiceName || 'Zephyr';
+    const voiceName = rawVoice === 'Kore' || rawVoice === 'Aoede' ? rawVoice : 'Zephyr';
 
-    this.maybeShowBackgroundReplyNotification(text);
+    this.lastSpokenText = cleanCheck;
+    this.lastSpokenLabel = cleanCheck.slice(0, 80);
+    this.lastSpokenOptions = options ? { ...options, base64Audio: undefined } : undefined;
 
     if (options?.base64Audio) {
+      const mimeType: 'audio/wav' | 'audio/mpeg' =
+        options.audioMimeType === 'audio/mpeg' ? 'audio/mpeg' : 'audio/wav';
       const played = await this.playAudioBase64(
         options.base64Audio,
         rate,
         options.onStart,
         options.onEnd,
-        text
+        cleanCheck,
+        mimeType
       );
       if (played || myPlaybackId !== this.activePlaybackId) return;
     }
 
-    const cacheKey = `${voiceName}:${options?.language || 'auto'}:${options?.emotionMode || 'calm'}:${options?.loveMode ? '1' : '0'}:${text.trim()}`;
-    if (text.length <= 220 && this.ttsMemoryCache.has(cacheKey)) {
-      const cachedAudio = this.ttsMemoryCache.get(cacheKey)!;
+    const ownerSnap = getOwnerAuthSnapshot();
+    const verifiedOwner = ownerSnap.isOwnerVerified;
+    const synth = await this.fetchTtsWithDeduplication({
+      text: cleanCheck,
+      userText: options?.userText,
+      voiceName,
+      language: options?.language || 'auto',
+      loveMode: verifiedOwner ? (options?.loveMode ?? true) : false,
+      romanceIntensity: verifiedOwner ? (options?.romanceIntensity || 'bold') : 'calm',
+      emotionMode: verifiedOwner ? (options?.emotionMode || 'apnapan') : 'calm',
+      ttsEngine: options?.ttsEngine || this.preferredTtsEngine,
+      emotionalVoiceEnabled:
+        options?.emotionalVoiceEnabled !== undefined
+          ? options.emotionalVoiceEnabled
+          : this.emotionalVoiceDefault,
+    });
+
+    if (myPlaybackId !== this.activePlaybackId) {
+      options?.onEnd?.();
+      return;
+    }
+
+    if (synth?.audio) {
       const played = await this.playAudioBase64(
-        cachedAudio,
+        synth.audio,
         rate,
         options?.onStart,
         options?.onEnd,
-        text
+        cleanCheck,
+        synth.mimeType
       );
       if (played || myPlaybackId !== this.activePlaybackId) return;
-    }
-
-    try {
-      const ownerSnap = getOwnerAuthSnapshot();
-      const verifiedOwner = ownerSnap.isOwnerVerified;
-      const authHeaders = await getOwnerAuthHeaders();
-      const res = await fetchWithContainerWakeup(
-        '/api/tts',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...authHeaders,
-          },
-          body: JSON.stringify({
-            text,
-            voiceName,
-            language: options?.language || 'auto',
-            loveMode: verifiedOwner ? (options?.loveMode ?? true) : false,
-            romanceIntensity: verifiedOwner ? (options?.romanceIntensity || 'bold') : 'calm',
-            emotionMode: verifiedOwner ? (options?.emotionMode || 'apnapan') : 'calm',
-            ttsEngine: options?.ttsEngine || this.preferredTtsEngine,
-          }),
-        },
-        { maxWakeRetries: 2 }
-      );
-
-      if (myPlaybackId !== this.activePlaybackId) {
-        options?.onEnd?.();
-        return;
-      }
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.audio && !data.fallback) {
-          if (text.length <= 220) {
-            if (this.ttsMemoryCache.size >= 24) {
-              const firstKey = this.ttsMemoryCache.keys().next().value;
-              if (firstKey) this.ttsMemoryCache.delete(firstKey);
-            }
-            this.ttsMemoryCache.set(cacheKey, data.audio);
-          }
-          const played = await this.playAudioBase64(
-            data.audio,
-            rate,
-            options?.onStart,
-            options?.onEnd,
-            text
-          );
-          if (played || myPlaybackId !== this.activePlaybackId) return;
-        }
-      }
-    } catch {
-      // Offline fallback below
     }
 
     if (myPlaybackId !== this.activePlaybackId) {
@@ -1170,7 +1341,10 @@ class AudioManager {
       return;
     }
 
-    await this.speakWithOfflineFallback(text, options);
+    await this.speakWithOfflineFallback(cleanCheck, {
+      ...options,
+      voiceName,
+    });
   }
 
   private speakWithOfflineFallback(
@@ -1185,7 +1359,7 @@ class AudioManager {
     }
   ): Promise<void> {
     return new Promise<void>((resolve) => {
-      const cleanText = text.replace(/[*_~`#]/g, '').trim();
+      const cleanText = stripVoiceTags(text).replace(/[*_~`#]/g, '').trim();
       if (!cleanText) {
         this.setSpeakingState(false);
         options?.onEnd?.();
@@ -1212,7 +1386,7 @@ class AudioManager {
           ? 'ur-PK'
           : 'en-US';
 
-      // Prefer Native Android TextToSpeech first inside APK WebView (speechSynthesis.getVoices() is often empty on Android WebView)
+      // Prefer Native Android TextToSpeech ONLY as fallback inside APK WebView
       const myPlaybackId = this.activePlaybackId;
       const nativeBridge = typeof window !== 'undefined' ? (window as any).ZaraAndroidBridge : null;
       if (nativeBridge?.speakNativeTts) {
@@ -1247,7 +1421,6 @@ class AudioManager {
         return;
       }
 
-      // Split long replies at sentence boundaries so browser SpeechSynthesis never cuts off after ~15s
       const rawSentences = cleanText.match(/[^.!?।\n۔]+[.!?।\n۔]*/g) || [cleanText];
       const chunks: string[] = [];
       let current = '';
@@ -1265,16 +1438,14 @@ class AudioManager {
       if (chunks.length === 0) chunks.push(cleanText);
 
       const voices = window.speechSynthesis.getVoices();
-      const targetGender = getVoiceGenderFromName(options?.voiceName);
 
-      const matchesGender = (v: SpeechSynthesisVoice) => {
+      // Always enforce consistent female identity — avoid male voices even in offline fallback
+      const isFemaleVoice = (v: SpeechSynthesisVoice) => {
         const nameLower = v.name.toLowerCase();
-        if (targetGender === 'male') {
-          return /(male|man|asad|uzair|madhur|prabhat|ravi|hemant|david|mark|daniel|guy|ryan)/i.test(
-            nameLower
-          );
+        if (/(male|man|asad|uzair|madhur|prabhat|ravi|hemant|david|mark|daniel|guy|ryan)/i.test(nameLower) && !/female|woman/i.test(nameLower)) {
+          return false;
         }
-        return /(female|woman|uzma|gul|swara|lekha|kalpana|zira|aria|jenny|sonia|natasha)/i.test(
+        return /(female|woman|uzma|gul|swara|lekha|kalpana|zira|aria|jenny|sonia|natasha|heera|kalpana|samantha|victoria|karen)/i.test(
           nameLower
         );
       };
@@ -1284,9 +1455,9 @@ class AudioManager {
           (v) =>
             v.lang.toLowerCase().startsWith(prefix) &&
             (v.name.includes('Natural') || v.name.includes('Google')) &&
-            matchesGender(v)
+            isFemaleVoice(v)
         ) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith(prefix) && matchesGender(v)) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith(prefix) && isFemaleVoice(v)) ||
         voices.find(
           (v) =>
             v.lang.toLowerCase().startsWith(prefix) &&
@@ -1334,6 +1505,7 @@ class AudioManager {
       let sawSpeaking = false;
       pollId = window.setInterval(() => {
         try {
+          if (this.playbackState === 'paused') return;
           const synth = window.speechSynthesis;
           if (synth.speaking) {
             sawSpeaking = true;
@@ -1363,8 +1535,8 @@ class AudioManager {
           } else {
             utt.lang = fallbackLangCode;
           }
-          utt.pitch = options?.pitch ?? (targetGender === 'male' ? 0.88 : 1.08);
-          utt.rate = options?.rate ?? 0.96;
+          utt.pitch = options?.pitch ?? 1.06;
+          utt.rate = options?.rate ?? 1.02;
           if (idx === chunks.length - 1) {
             utt.onend = finish;
             utt.onerror = finish;
@@ -1379,28 +1551,155 @@ class AudioManager {
     });
   }
 
+  async getCustomVoiceStatus(): Promise<CustomVoiceStatus> {
+    try {
+      const authHeaders = await getOwnerAuthHeaders();
+      const res = await fetchWithContainerWakeup(
+        '/api/voices/custom',
+        {
+          method: 'GET',
+          headers: {
+            ...authHeaders,
+          },
+        },
+        { maxWakeRetries: 1 }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        return {
+          configured: Boolean(data.configured),
+          enabled: Boolean(data.enabled),
+          voiceIdPreview: data.voiceIdPreview || null,
+          displayName: data.displayName || 'Pakistani Female Urdu Voice',
+          languageCode: data.languageCode || 'ur-PK',
+          source: data.source || 'none',
+          createdAtIso: data.createdAtIso,
+          expireTime: data.expireTime,
+        };
+      }
+    } catch {}
+    return {
+      configured: false,
+      enabled: false,
+      voiceIdPreview: null,
+      displayName: 'Pakistani Female Urdu Voice',
+      languageCode: 'ur-PK',
+      source: 'none',
+    };
+  }
+
+  async replicateCustomVoice(payload: {
+    sourceAudioBase64: string;
+    sourceMimeType: string;
+    consentAudioBase64: string;
+    consentMimeType: string;
+    displayName?: string;
+    languageCode?: string;
+  }): Promise<{ ok: boolean; status?: CustomVoiceStatus; error?: string }> {
+    try {
+      const authHeaders = await getOwnerAuthHeaders();
+      const res = await fetchWithContainerWakeup(
+        '/api/voices/replicate',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
+          body: JSON.stringify(payload),
+        },
+        { maxWakeRetries: 1 }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        this.clearLocalTtsCache();
+        return { ok: true, status: data.status };
+      }
+      return {
+        ok: false,
+        error: data.error || `Voice replication failed (HTTP ${res.status}).`,
+      };
+    } catch (err: any) {
+      return {
+        ok: false,
+        error: err?.message || 'Network error while creating custom voice.',
+      };
+    }
+  }
+
+  async updateCustomVoiceConfig(payload: {
+    voiceId?: string;
+    enabled?: boolean;
+    clear?: boolean;
+    displayName?: string;
+    languageCode?: string;
+  }): Promise<{ ok: boolean; status?: CustomVoiceStatus; error?: string }> {
+    try {
+      const authHeaders = await getOwnerAuthHeaders();
+      const res = await fetchWithContainerWakeup(
+        '/api/voices/custom/config',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
+          body: JSON.stringify(payload),
+        },
+        { maxWakeRetries: 1 }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        this.clearLocalTtsCache();
+        return { ok: true, status: data.status };
+      }
+      return {
+        ok: false,
+        error: data.error || `Failed to update custom voice config (HTTP ${res.status}).`,
+      };
+    } catch (err: any) {
+      return {
+        ok: false,
+        error: err?.message || 'Network error updating custom voice config.',
+      };
+    }
+  }
+
   async testZaraVoice(
     language = 'auto',
-    voiceName = 'Zephyr'
+    voiceName = 'Zephyr',
+    emotionalVoiceEnabled = true,
+    sampleTextOverride?: string,
+    emotionModeOverride: ZaraEmotionMode = 'khushi'
   ): Promise<{ ok: boolean; channel: 'neural_tts' | 'native_android_tts' | 'browser_tts' | 'failed'; detail: string }> {
     this.unlock();
     this.ensureNativeSpeakerRoute();
+    const femaleVoice = voiceName === 'Kore' || voiceName === 'Aoede' ? voiceName : 'Zephyr';
     const sample =
-      language === 'english'
-        ? 'Hello! Zara voice output is loud and clear.'
-        : 'Assalam o Alaikum! Main Zara hoon, meri aawaz bilkul saaf aa rahi hai.';
+      sampleTextOverride ||
+      (language === 'english'
+        ? 'Hello! Your female AI assistant voice is warm, clear, and ready to help.'
+        : language === 'hindi'
+        ? 'नमस्ते! आपकी AI असिस्टेंट की आवाज़ बिल्कुल साफ़ और नैचुरल है।'
+        : 'السلام علیکم! آپ کی اے آئی اسسٹنٹ کی آواز بالکل صاف اور قدرتی ہے۔');
     try {
-      const synth = await this.synthesizeVoiceAudio(sample, {
+      const synth = await this.fetchTtsWithDeduplication({
+        text: sample,
+        voiceName: femaleVoice,
         language,
-        voiceName,
+        loveMode: false,
+        romanceIntensity: 'calm',
+        emotionMode: emotionModeOverride,
+        ttsEngine: this.preferredTtsEngine,
+        emotionalVoiceEnabled,
       });
-      if (synth?.base64Wav) {
-        const played = await this.playAudioBase64(synth.base64Wav, 1.0, undefined, undefined, sample);
+      if (synth?.audio) {
+        const played = await this.playAudioBase64(synth.audio, 1.03, undefined, undefined, sample, synth.mimeType);
         if (played) {
           return {
             ok: true,
             channel: 'neural_tts',
-            detail: 'Neural Gemini TTS audio played cleanly on speaker.',
+            detail: 'Natural female AI voice played cleanly on speaker.',
           };
         }
       }
@@ -1408,7 +1707,12 @@ class AudioManager {
 
     const nativeBridge = typeof window !== 'undefined' ? (window as any).ZaraAndroidBridge : null;
     if (nativeBridge?.speakNativeTts) {
-      const ok = Boolean(nativeBridge.speakNativeTts(sample, language === 'english' ? 'en-US' : 'ur-PK'));
+      const ok = Boolean(
+        nativeBridge.speakNativeTts(
+          sample,
+          language === 'english' ? 'en-US' : language === 'hindi' ? 'hi-IN' : 'ur-PK'
+        )
+      );
       if (ok) {
         return {
           ok: true,
@@ -1419,11 +1723,11 @@ class AudioManager {
     }
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      await this.speakWithOfflineFallback(sample, { language, voiceName });
+      await this.speakWithOfflineFallback(sample, { language, voiceName: femaleVoice });
       return {
         ok: true,
         channel: 'browser_tts',
-        detail: 'Browser SpeechSynthesis fallback completed.',
+        detail: 'Browser female speech fallback completed.',
       };
     }
 
