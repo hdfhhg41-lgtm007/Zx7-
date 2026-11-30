@@ -53,6 +53,8 @@ class ZaraWakeWordService : Service() {
     }
 
     @Volatile
+    private var foregroundStarted = false
+    @Volatile
     private var keepListening = false
     @Volatile
     private var isPausedForCall = false
@@ -69,6 +71,12 @@ class ZaraWakeWordService : Service() {
         createNotificationChannel()
     }
 
+    private fun ensureWakeForegroundBeforeStop() {
+        if (!foregroundStarted) {
+            startWakeForeground()
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_WAKE_WORD) {
             ZaraBridgeContract.prefs(this).edit()
@@ -81,11 +89,16 @@ class ZaraWakeWordService : Service() {
                 vadThread?.interrupt()
             } catch (_: Exception) {
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
+            ensureWakeForegroundBeforeStop()
+            foregroundStarted = false
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            } catch (_: Exception) {
             }
             stopSelf()
             return START_NOT_STICKY
@@ -121,7 +134,18 @@ class ZaraWakeWordService : Service() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
+            ensureWakeForegroundBeforeStop()
+            foregroundStarted = false
             isRunning = false
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            } catch (_: Exception) {
+            }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -196,6 +220,7 @@ class ZaraWakeWordService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            foregroundStarted = true
             true
         } catch (_: Exception) {
             false

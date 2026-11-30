@@ -2133,11 +2133,13 @@ function buildElevenLabsStatusPayload(
     ? 'server_env'
     : 'unconfigured';
 
+  const envAuthErr = !entry?.apiKey?.trim() ? aiOrchestrator.getLastElevenEnvAuthError() : null;
+
   const connectionStatus = !effectiveKey
     ? 'not_configured'
     : entry?.lastConnectionOk === true
     ? 'connected'
-    : entry?.lastConnectionOk === false
+    : entry?.lastConnectionOk === false || Boolean(envAuthErr)
     ? 'error'
     : 'configured';
 
@@ -2151,12 +2153,14 @@ function buildElevenLabsStatusPayload(
     connectionStatus,
     statusMessage:
       entry?.lastConnectionMessage ||
-      (effectiveKey
+      (envAuthErr
+        ? `Server ElevenLabs key returned HTTP ${envAuthErr.status}. Enter your valid ElevenLabs API key below and tap Save.`
+        : effectiveKey
         ? storageMode === 'session_proxy'
           ? 'ElevenLabs API key active in scoped server session.'
           : 'ElevenLabs server proxy key is configured.'
         : 'Enter your ElevenLabs API key and Female Voice ID to activate natural ElevenLabs speech.'),
-    lastCheckedIso: entry?.lastCheckedIso || undefined,
+    lastCheckedIso: entry?.lastCheckedIso || envAuthErr?.atIso || undefined,
     availableModels: ['eleven_v3', 'eleven_multilingual_v2'],
   };
 }
@@ -3330,6 +3334,7 @@ app.post('/api/voices/elevenlabs/config', async (req, res) => {
 
     if (Object.keys(patch).length > 0) {
       upsertElevenLabsSessionVault(scopeKey, patch);
+      aiOrchestrator.clearEngineCooldown('elevenlabs_tts');
       clearTtsAudioCache();
     }
 
@@ -3338,6 +3343,100 @@ app.post('/api/voices/elevenlabs/config', async (req, res) => {
     return res.status(400).json({
       ok: false,
       error: err?.message || 'Failed to save ElevenLabs voice settings.',
+    });
+  }
+});
+
+// Direct 1-Clip Female Voice Submit & Activate (ElevenLabs Instant Voice Cloning)
+app.post('/api/voices/clone-direct', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const ownerAuth = await verifyOwnerRequest(req);
+    const scopeKey = resolveElevenLabsScopeKey(req, ownerAuth);
+    const existing = elevenLabsSessionVault.get(scopeKey);
+    const { audioBase64, mimeType, voiceName, apiKey } = req.body || {};
+
+    if (typeof audioBase64 !== 'string' || !audioBase64.trim()) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Please upload or record one female voice clip first.',
+      });
+    }
+    if (audioBase64.length > 16 * 1024 * 1024) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Voice clip is too large. Please keep it under 12MB.',
+      });
+    }
+
+    let effectiveKey = existing?.apiKey?.trim() || process.env.ELEVENLABS_API_KEY?.trim() || '';
+    let hasValidatedExplicitKey = false;
+    if (typeof apiKey === 'string' && apiKey.trim()) {
+      const candidateKey = apiKey.trim();
+      if (!isValidElevenLabsApiKeyFormat(candidateKey)) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Invalid ElevenLabs API key format. Please paste your full secret key without spaces.',
+          status: buildElevenLabsStatusPayload(req, ownerAuth),
+        });
+      }
+      effectiveKey = candidateKey;
+      hasValidatedExplicitKey = true;
+    }
+
+    if (!effectiveKey) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Please enter your ElevenLabs API key first so your new female voice can be saved & activated.',
+        status: buildElevenLabsStatusPayload(req, ownerAuth),
+      });
+    }
+
+    const cloneRes = await aiOrchestrator.cloneElevenLabsVoiceSingleClip({
+      name: typeof voiceName === 'string' ? voiceName : 'Aaira Custom Female',
+      audioBase64,
+      mimeType: typeof mimeType === 'string' ? mimeType : 'audio/webm',
+      overrideApiKey: effectiveKey,
+    });
+
+    const checkedIso = new Date().toISOString();
+    if (!cloneRes.ok || !cloneRes.voiceId) {
+      const errText = cloneRes.error || 'Could not create custom female voice.';
+      upsertElevenLabsSessionVault(scopeKey, {
+        lastConnectionOk: false,
+        lastConnectionMessage: errText,
+        lastCheckedIso: checkedIso,
+      });
+      return res.status(cloneRes.httpStatus || 400).json({
+        ok: false,
+        statusCode: cloneRes.httpStatus || 400,
+        error: errText,
+        status: buildElevenLabsStatusPayload(req, ownerAuth),
+      });
+    }
+
+    upsertElevenLabsSessionVault(scopeKey, {
+      ...(hasValidatedExplicitKey ? { apiKey: effectiveKey } : {}),
+      voiceId: cloneRes.voiceId,
+      lastConnectionOk: true,
+      lastConnectionMessage: cloneRes.message || `Activated custom female voice (${cloneRes.voiceId})`,
+      lastCheckedIso: checkedIso,
+    });
+    aiOrchestrator.clearEngineCooldown('elevenlabs_tts');
+    clearTtsAudioCache();
+
+    return res.json({
+      ok: true,
+      voiceId: cloneRes.voiceId,
+      voiceName: cloneRes.voiceName,
+      statusCode: 200,
+      message: cloneRes.message || 'New female voice activated.',
+      status: buildElevenLabsStatusPayload(req, ownerAuth),
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      ok: false,
+      error: err?.message || 'Unexpected error creating female voice.',
     });
   }
 });

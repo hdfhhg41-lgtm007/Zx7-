@@ -84,6 +84,13 @@ declare global {
         voiceIdOverride: string,
         apiKeyOverride: string
       ) => boolean;
+      cloneElevenLabsVoiceFromBase64?: (
+        requestId: string,
+        voiceName: string,
+        audioBase64: string,
+        mimeType: string,
+        apiKeyOverride: string
+      ) => boolean;
       pauseNativeElevenLabsAudio?: () => boolean;
       resumeNativeElevenLabsAudio?: () => boolean;
       stopNativeElevenLabsAudio?: () => boolean;
@@ -126,6 +133,16 @@ declare global {
     onZaraElevenLabsPlaybackState?: (payload: {
       state?: 'playing' | 'paused' | 'stopped' | 'error';
       detail?: string;
+    }) => void;
+    onZaraElevenLabsCloneResult?: (payload: {
+      requestId?: string;
+      ok?: boolean;
+      voiceId?: string;
+      voiceName?: string;
+      statusCode?: number;
+      message?: string;
+      error?: string;
+      status?: Record<string, unknown>;
     }) => void;
   }
 }
@@ -201,6 +218,15 @@ if (typeof window !== 'undefined') {
     window.onZaraElevenLabsPlaybackState = (payload) => {
       window.dispatchEvent(
         new CustomEvent('zara-elevenlabs-playback-state', {
+          detail: payload || {},
+        })
+      );
+    };
+  }
+  if (!window.onZaraElevenLabsCloneResult) {
+    window.onZaraElevenLabsCloneResult = (payload) => {
+      window.dispatchEvent(
+        new CustomEvent('zara-elevenlabs-clone-result', {
           detail: payload || {},
         })
       );

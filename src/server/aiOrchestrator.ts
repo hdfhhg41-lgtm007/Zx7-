@@ -106,6 +106,7 @@ export class ZaraAiOrchestrator {
   private ttsAudioCache: Map<string, string>;
   private ttsInFlightRequests = new Map<string, Promise<OrchestratedTtsResult>>();
   private customVoiceRegistry: CustomVoiceRegistry;
+  private lastElevenEnvAuthError: { error: string; status: number; atIso: string } | null = null;
   private putTtsAudioCache: (key: string, wavBase64: string) => void;
   private pcmBufferToWavBase64: (pcmBuf: Buffer, sampleRate?: number) => string;
   private extractPcmFromWavOrRaw: (buf: Buffer) => Buffer;
@@ -151,6 +152,165 @@ export class ZaraAiOrchestrator {
 
   public getCustomVoiceStatus(): CustomVoiceStatus {
     return this.customVoiceRegistry.getPublicStatus();
+  }
+
+  public clearEngineCooldown(engineId: string): void {
+    this.modelCooldownUntil.delete(engineId);
+  }
+
+  public getLastElevenEnvAuthError(): { error: string; status: number; atIso: string } | null {
+    return this.lastElevenEnvAuthError;
+  }
+
+  public async cloneElevenLabsVoiceSingleClip(params: {
+    name?: string;
+    audioBase64: string;
+    mimeType?: string;
+    overrideApiKey?: string;
+  }): Promise<{
+    ok: boolean;
+    voiceId?: string;
+    voiceName?: string;
+    httpStatus: number;
+    message?: string;
+    error?: string;
+  }> {
+    const cleanBase64 = String(params.audioBase64 || '')
+      .replace(/^data:[^;]+;base64,/i, '')
+      .replace(/\s+/g, '')
+      .trim();
+    if (!cleanBase64) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        error: 'Please record or upload one audio clip first.',
+      };
+    }
+
+    let audioBuf: Buffer;
+    try {
+      audioBuf = Buffer.from(cleanBase64, 'base64');
+    } catch {
+      return {
+        ok: false,
+        httpStatus: 400,
+        error: 'Invalid audio data. Please pick a valid MP3/WAV/M4A/WEBM clip.',
+      };
+    }
+
+    if (audioBuf.length < 256 || audioBuf.length > 12 * 1024 * 1024) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        error: 'Audio clip must be between 1KB and 12MB.',
+      };
+    }
+
+    const apiKey = (params.overrideApiKey || process.env.ELEVENLABS_API_KEY || '').trim();
+    if (!apiKey) {
+      return {
+        ok: false,
+        httpStatus: 401,
+        error: 'Please enter your ElevenLabs API key first so your female voice can be saved & activated.',
+      };
+    }
+
+    const safeName = (params.name || 'Aaira Custom Female').trim().slice(0, 60) || 'Aaira Custom Female';
+    const rawMime = String(params.mimeType || 'audio/webm').toLowerCase();
+    const ext = rawMime.includes('wav')
+      ? 'wav'
+      : rawMime.includes('mp4') || rawMime.includes('m4a') || rawMime.includes('aac')
+      ? 'm4a'
+      : rawMime.includes('ogg')
+      ? 'ogg'
+      : rawMime.includes('webm')
+      ? 'webm'
+      : 'mp3';
+    const contentMime = rawMime.startsWith('audio/') ? rawMime.split(';')[0] : `audio/${ext}`;
+
+    const form = new FormData();
+    form.append('name', safeName);
+    form.append('description', 'Aaira AI custom expressive female companion voice');
+    form.append('remove_background_noise', 'true');
+    form.append('files', new Blob([new Uint8Array(audioBuf)], { type: contentMime }), `aaira_voice.${ext}`);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
+    try {
+      const res = await fetch('https://api.elevenlabs.io/v1/voices/add', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          'xi-api-key': apiKey,
+        },
+        body: form,
+      });
+      clearTimeout(timer);
+
+      const rawText = await res.text().catch(() => '');
+      let parsed: any = {};
+      try {
+        parsed = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        parsed = {};
+      }
+
+      if (!res.ok) {
+        if (!params.overrideApiKey && (res.status === 401 || res.status === 403)) {
+          this.lastElevenEnvAuthError = {
+            error: this.mapElevenLabsHttpError(res.status, rawText),
+            status: res.status,
+            atIso: new Date().toISOString(),
+          };
+        }
+        const errMsg =
+          res.status === 401
+            ? 'Invalid ElevenLabs API key (HTTP 401). Please paste your valid API key.'
+            : res.status === 402 || res.status === 403
+            ? `Your ElevenLabs plan does not support Instant Voice Cloning (HTTP ${res.status}). Use a pre-made Female Voice ID or upgrade ElevenLabs Creator+.`
+            : res.status === 429
+            ? 'ElevenLabs voice limit or rate limit reached (HTTP 429).'
+            : this.mapElevenLabsHttpError(res.status, rawText);
+        return {
+          ok: false,
+          httpStatus: res.status,
+          error: errMsg,
+        };
+      }
+
+      const newVoiceId = typeof parsed?.voice_id === 'string' ? parsed.voice_id.trim() : '';
+      if (!newVoiceId || /^(sk|xi)_/i.test(newVoiceId) || !/^[A-Za-z0-9_-]{6,64}$/.test(newVoiceId)) {
+        return {
+          ok: false,
+          httpStatus: 502,
+          error: 'ElevenLabs returned an unexpected Voice ID format.',
+        };
+      }
+
+      this.clearEngineCooldown('elevenlabs_tts');
+      if (!params.overrideApiKey) {
+        this.lastElevenEnvAuthError = null;
+      }
+
+      return {
+        ok: true,
+        httpStatus: 200,
+        voiceId: newVoiceId,
+        voiceName: safeName,
+        message: `New female voice "${safeName}" activated cleanly (ID: ${newVoiceId}).`,
+      };
+    } catch (err: any) {
+      clearTimeout(timer);
+      return {
+        ok: false,
+        httpStatus: 502,
+        error:
+          err?.name === 'AbortError'
+            ? 'Voice upload timed out. Try a shorter 5–20 second audio clip.'
+            : 'Network error uploading voice clip to ElevenLabs.',
+      };
+    }
   }
 
   public async replicatePakistaniVoice(params: {
@@ -1993,9 +2153,15 @@ export class ZaraAiOrchestrator {
           lastError = this.mapElevenLabsHttpError(res.status, errBody);
           const err: any = new Error(lastError);
           err.status = res.status;
-          // Auth/quota/voice-not-found errors affect all models: bail cleanly
           if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 429) {
             if (!params.overrideApiKey) {
+              if (res.status === 401 || res.status === 403) {
+                this.lastElevenEnvAuthError = {
+                  error: lastError,
+                  status: res.status,
+                  atIso: new Date().toISOString(),
+                };
+              }
               this.recordEngineError(params.ttsEngine, 'elevenlabs_tts', err);
             }
             return {
@@ -2016,6 +2182,9 @@ export class ZaraAiOrchestrator {
           continue;
         }
 
+        if (!params.overrideApiKey) {
+          this.lastElevenEnvAuthError = null;
+        }
         const cType = (res.headers.get('content-type') || '').toLowerCase();
         const isWav = cType.includes('wav') || buf.subarray(0, 4).toString('ascii') === 'RIFF';
         return {

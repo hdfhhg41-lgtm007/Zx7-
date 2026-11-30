@@ -101,6 +101,12 @@ import {
   startShortWavMicRecorder,
 } from '../services/voiceCaptureService';
 import { fetchWithContainerWakeup } from '../services/chatVaultPersistence';
+import {
+  BackendConnectionDiagnostic,
+  getNativeServerOrigin,
+  setNativeServerOrigin,
+  testBackendServerConnection,
+} from '../services/nativeApiBridge';
 import { compressImageToJpeg } from '../services/selfHealAndMacroService';
 import {
   NativeAndroidAutomationStatus,
@@ -391,16 +397,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     durationSec: number;
     label: string;
   } | null>(null);
-  const [recordingSlot, setRecordingSlot] = useState<'source' | 'consent' | null>(null);
+  const [recordingSlot, setRecordingSlot] = useState<'direct' | 'source' | 'consent' | null>(null);
   const [recordingSec, setRecordingSec] = useState<number>(0);
   const [isCreatingCustomVoice, setIsCreatingCustomVoice] = useState<boolean>(false);
   const [isUpdatingCustomVoice, setIsUpdatingCustomVoice] = useState<boolean>(false);
   const [manualVoiceIdDraft, setManualVoiceIdDraft] = useState<string>('');
   const [showManualVoiceInput, setShowManualVoiceInput] = useState<boolean>(false);
+  const [showAdvancedGoogleClone, setShowAdvancedGoogleClone] = useState<boolean>(false);
   const [customVoiceFeedback, setCustomVoiceFeedback] = useState<{
     ok: boolean;
     text: string;
   } | null>(null);
+  const [directVoiceName, setDirectVoiceName] = useState<string>('Aaira Custom Female');
+  const [directVoiceClip, setDirectVoiceClip] = useState<{
+    base64: string;
+    mimeType: string;
+    durationSec: number;
+    label: string;
+  } | null>(null);
+  const [isSubmittingDirectVoice, setIsSubmittingDirectVoice] = useState<boolean>(false);
+  const [directVoiceFeedback, setDirectVoiceFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const [backendDiag, setBackendDiag] = useState<BackendConnectionDiagnostic | null>(null);
+  const [isCheckingBackend, setIsCheckingBackend] = useState<boolean>(false);
+  const [serverUrlDraft, setServerUrlDraft] = useState<string>(() => getNativeServerOrigin());
+  const [showServerUrlBox, setShowServerUrlBox] = useState<boolean>(false);
   const [elevenLabsStatus, setElevenLabsStatus] = useState<ElevenLabsVoiceStatus | null>(null);
   const [elevenLabsApiKeyDraft, setElevenLabsApiKeyDraft] = useState('');
   const [showElevenApiKey, setShowElevenApiKey] = useState(false);
@@ -414,6 +437,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isTestingElevenVoice, setIsTestingElevenVoice] = useState(false);
   const [elevenFeedback, setElevenFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const customRecorderRef = useRef<ShortClipRecorderSession | null>(null);
+  const directVoiceInputRef = useRef<HTMLInputElement | null>(null);
   const sourceAudioInputRef = useRef<HTMLInputElement | null>(null);
   const consentAudioInputRef = useRef<HTMLInputElement | null>(null);
   const [selfUpdateBusy, setSelfUpdateBusy] = useState(false);
@@ -476,8 +500,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       isPlatformBiometricSupported().then(setBioHardwareSupported).catch(() => {});
       audioService.getCustomVoiceStatus().then(setCustomVoiceStatus).catch(() => {});
       setElevenFeedback(null);
+      setDirectVoiceFeedback(null);
       setElevenLabsApiKeyDraft('');
       setShowElevenApiKey(false);
+      setServerUrlDraft(getNativeServerOrigin());
+      testBackendServerConnection().then(setBackendDiag).catch(() => {});
       audioService
         .getElevenLabsVoiceStatus()
         .then((st) => {
@@ -917,11 +944,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleProcessCustomAudioBlob = async (
-    slot: 'source' | 'consent',
+    slot: 'direct' | 'source' | 'consent',
     blob: Blob,
     label: string
   ) => {
-    setCustomVoiceFeedback(null);
+    if (slot === 'direct') {
+      setDirectVoiceFeedback(null);
+    } else {
+      setCustomVoiceFeedback(null);
+    }
     try {
       const converted = await convertAudioBlobTo24kMonoWavBase64(blob, 28);
       const clipPayload = {
@@ -930,7 +961,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         durationSec: converted.durationSec,
         label,
       };
-      if (slot === 'source') {
+      if (slot === 'direct') {
+        setDirectVoiceClip(clipPayload);
+        setDirectVoiceFeedback({
+          ok: true,
+          text: `Voice clip ready (${converted.durationSec}s). Tap "Submit & Activate Female Voice" below!`,
+        });
+      } else if (slot === 'source') {
         setSourceClip(clipPayload);
         if (converted.durationSec < 8) {
           setCustomVoiceFeedback({
@@ -942,15 +979,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setConsentClip(clipPayload);
       }
     } catch (err: any) {
-      setCustomVoiceFeedback({
-        ok: false,
-        text: err?.message || 'Failed to process audio clip into 24 kHz mono WAV.',
-      });
+      const errMsg = err?.message || 'Failed to process audio clip into WAV.';
+      if (slot === 'direct') {
+        setDirectVoiceFeedback({ ok: false, text: errMsg });
+      } else {
+        setCustomVoiceFeedback({ ok: false, text: errMsg });
+      }
     }
   };
 
   const handleCustomAudioFileChange = async (
-    slot: 'source' | 'consent',
+    slot: 'direct' | 'source' | 'consent',
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = e.target.files?.[0];
@@ -959,9 +998,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     await handleProcessCustomAudioBlob(slot, file, file.name);
   };
 
-  const handleToggleCustomRecorder = async (slot: 'source' | 'consent') => {
+  const handleToggleCustomRecorder = async (slot: 'direct' | 'source' | 'consent') => {
     audioService.unlock();
-    setCustomVoiceFeedback(null);
+    if (slot === 'direct') {
+      setDirectVoiceFeedback(null);
+    } else {
+      setCustomVoiceFeedback(null);
+    }
 
     if (recordingSlot === slot && customRecorderRef.current) {
       try {
@@ -972,16 +1015,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         await handleProcessCustomAudioBlob(
           slot,
           blob,
-          slot === 'source' ? 'Recorded Speech' : 'Recorded Consent'
+          slot === 'direct'
+            ? 'Recorded Female Voice'
+            : slot === 'source'
+            ? 'Recorded Speech'
+            : 'Recorded Consent'
         );
       } catch (err: any) {
         customRecorderRef.current = null;
         setRecordingSlot(null);
         setRecordingSec(0);
-        setCustomVoiceFeedback({
-          ok: false,
-          text: err?.message || 'Could not stop microphone recording.',
-        });
+        const errMsg = err?.message || 'Could not stop microphone recording.';
+        if (slot === 'direct') {
+          setDirectVoiceFeedback({ ok: false, text: errMsg });
+        } else {
+          setCustomVoiceFeedback({ ok: false, text: errMsg });
+        }
       }
       return;
     }
@@ -1004,7 +1053,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           handleProcessCustomAudioBlob(
             slot,
             blob,
-            slot === 'source' ? 'Recorded Speech' : 'Recorded Consent'
+            slot === 'direct'
+              ? 'Recorded Female Voice'
+              : slot === 'source'
+              ? 'Recorded Speech'
+              : 'Recorded Consent'
           );
         },
       });
@@ -1012,10 +1065,90 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch (err: any) {
       setRecordingSlot(null);
       setRecordingSec(0);
-      setCustomVoiceFeedback({
+      const errMsg = err?.message || 'Could not access microphone. Please grant mic permission.';
+      if (slot === 'direct') {
+        setDirectVoiceFeedback({ ok: false, text: errMsg });
+      } else {
+        setCustomVoiceFeedback({ ok: false, text: errMsg });
+      }
+    }
+  };
+
+  const handleJumpToSection = (sectionId: string) => {
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleRunConnectionCheck = async () => {
+    setIsCheckingBackend(true);
+    try {
+      const diag = await testBackendServerConnection();
+      setBackendDiag(diag);
+      setAppToast(diag.ok ? 'Backend & Internet Connected ✓' : diag.message);
+    } finally {
+      setIsCheckingBackend(false);
+    }
+  };
+
+  const handleSaveCustomServerUrl = async () => {
+    const res = setNativeServerOrigin(serverUrlDraft);
+    if (!res.ok) {
+      setAppToast(res.error || 'Invalid server URL.');
+      return;
+    }
+    setServerUrlDraft(res.origin);
+    setIsCheckingBackend(true);
+    try {
+      const diag = await testBackendServerConnection(res.origin);
+      setBackendDiag(diag);
+      setAppToast(diag.ok ? 'Server URL Connected ✓' : diag.message);
+    } finally {
+      setIsCheckingBackend(false);
+    }
+  };
+
+  const handleDirectVoiceSubmit = async () => {
+    if (!directVoiceClip) {
+      setDirectVoiceFeedback({
         ok: false,
-        text: err?.message || 'Could not access microphone. Please grant mic permission.',
+        text: 'Please upload or record ONE female voice clip first.',
       });
+      return;
+    }
+    audioService.unlock();
+    setIsSubmittingDirectVoice(true);
+    setDirectVoiceFeedback(null);
+    try {
+      const res = await audioService.cloneFemaleVoiceSingleClip({
+        audioBase64: directVoiceClip.base64,
+        mimeType: directVoiceClip.mimeType,
+        voiceName: directVoiceName.trim() || 'Aaira Custom Female',
+        apiKey: elevenLabsApiKeyDraft.trim() || undefined,
+      });
+      if (res.status) {
+        setElevenLabsStatus(res.status);
+      }
+      if (res.ok && res.voiceId) {
+        setElevenLabsVoiceIdDraft(res.voiceId);
+        onUpdateConfig({ elevenLabsVoiceId: res.voiceId });
+        setDirectVoiceClip(null);
+        setDirectVoiceFeedback({
+          ok: true,
+          text:
+            res.message ||
+            `Female voice activated (${res.voiceId})! Tap Test Voice to hear Aaira speak in your new voice.`,
+        });
+        setAppToast('New Female Voice Submitted & Activated ✓');
+      } else {
+        setDirectVoiceFeedback({
+          ok: false,
+          text: res.error || 'Could not submit female voice. Check your ElevenLabs API key & internet.',
+        });
+      }
+    } finally {
+      setIsSubmittingDirectVoice(false);
     }
   };
 
@@ -1127,6 +1260,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return;
     }
 
+    audioService.unlock();
     setIsSavingElevenSettings(true);
     setElevenFeedback(null);
     try {
@@ -1148,18 +1282,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (res.status) {
         setElevenLabsStatus(res.status);
       }
-      setElevenLabsApiKeyDraft('');
-      setShowElevenApiKey(false);
 
       const storageDesc =
         res.status?.storageMode === 'android_keystore'
           ? 'encrypted in Android Keystore'
           : 'saved in secure server session';
-      setElevenFeedback({
-        ok: true,
-        text: `ElevenLabs settings saved (${storageDesc}). Tap Test Voice to verify speech playback.`,
-      });
-      setAppToast('ElevenLabs Voice Settings Saved ✓');
+
+      // Verify immediately when user entered a new API key or Voice ID so they never think a dead key worked
+      if (cleanApiKey) {
+        const testRes = await audioService.testElevenLabsVoice({
+          language: elevenLabsTestLang,
+          voiceId: cleanVoiceId || res.status?.voiceId || 'EXAVITQu4vr4xnSDxMaL',
+          apiKey: cleanApiKey,
+          emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
+          emotionMode: config.emotionMode || 'apnapan',
+        });
+        if (testRes.status) {
+          setElevenLabsStatus(testRes.status);
+        }
+        if (testRes.ok) {
+          setElevenLabsApiKeyDraft('');
+          setShowElevenApiKey(false);
+          setElevenFeedback({
+            ok: true,
+            text: `Saved (${storageDesc}) & Connected ✓ Female voice is active!`,
+          });
+          setAppToast('ElevenLabs API Key Verified & Active ✓');
+        } else {
+          setElevenFeedback({
+            ok: false,
+            text:
+              testRes.error ||
+              'Key saved, but ElevenLabs rejected it. Please check your API key and internet.',
+          });
+        }
+      } else {
+        setElevenFeedback({
+          ok: true,
+          text: `Voice ID saved (${storageDesc}). Tap Test Voice to hear Aaira speak.`,
+        });
+        setAppToast('ElevenLabs Female Voice ID Saved ✓');
+      }
     } finally {
       setIsSavingElevenSettings(false);
     }
@@ -1712,8 +1875,111 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
+              {/* QUICK JUMP BAR (Direct jump to Internet/API, Female Voice Key, or 1-Step Add Voice) */}
+              <div className="sticky top-0 z-10 -mx-1 px-1 py-1.5 bg-slate-950/95 backdrop-blur-md border-b border-white/10 flex flex-wrap gap-1.5">
+                {[
+                  { id: 'zara-sec-internet', label: 'Internet & API' },
+                  { id: 'zara-sec-elevenlabs', label: 'API Key & Voice' },
+                  { id: 'zara-sec-add-voice', label: 'Add New Voice (1-Step)' },
+                  { id: 'zara-sec-language', label: 'Language' },
+                ].map((j) => (
+                  <button
+                    key={j.id}
+                    type="button"
+                    onClick={() => handleJumpToSection(j.id)}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-cyan-500/20 border border-cyan-500/35 text-[10px] font-extrabold text-cyan-200 cursor-pointer transition-colors"
+                  >
+                    {j.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* 0. INTERNET & API CONNECTION STATUS CARD */}
+              <div
+                id="zara-sec-internet"
+                className={`p-3.5 rounded-2xl border space-y-2 ${
+                  backendDiag?.ok
+                    ? 'bg-emerald-950/35 border-emerald-500/40'
+                    : backendDiag?.state === 'proxy_auth_required'
+                    ? 'bg-amber-950/40 border-amber-500/45'
+                    : 'bg-slate-900/95 border-cyan-500/40'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                      <Activity className="w-4 h-4 text-cyan-300 shrink-0" />
+                      <span>Internet &amp; Backend API Status</span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
+                      {backendDiag
+                        ? backendDiag.message
+                        : onlineState
+                        ? 'Checking backend API connection...'
+                        : 'Device appears offline. Check Wi-Fi / mobile data.'}
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 border ${
+                      backendDiag?.ok
+                        ? 'bg-emerald-950 border-emerald-400/60 text-emerald-200'
+                        : backendDiag?.state === 'proxy_auth_required'
+                        ? 'bg-amber-950 border-amber-400/60 text-amber-200'
+                        : 'bg-rose-950 border-rose-400/60 text-rose-200'
+                    }`}
+                  >
+                    {backendDiag?.ok
+                      ? 'Connected'
+                      : backendDiag?.state === 'proxy_auth_required'
+                      ? 'Proxy Auth'
+                      : onlineState
+                      ? 'Check API'
+                      : 'Offline'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isCheckingBackend}
+                    onClick={handleRunConnectionCheck}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-60 text-slate-950 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isCheckingBackend ? 'animate-spin' : ''}`} />
+                    <span>{isCheckingBackend ? 'Checking...' : 'Test API Connection'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowServerUrlBox((p) => !p)}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/15 text-slate-200 text-[11px] font-bold cursor-pointer"
+                  >
+                    {showServerUrlBox ? 'Hide Server URL' : 'Server URL (APK)'}
+                  </button>
+                </div>
+
+                {showServerUrlBox && (
+                  <div className="flex gap-1.5 pt-1">
+                    <input
+                      type="url"
+                      value={serverUrlDraft}
+                      onChange={(e) => setServerUrlDraft(e.target.value)}
+                      placeholder="https://your-server-url.run.app"
+                      className="flex-1 min-h-[40px] px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white font-mono outline-none focus:border-cyan-400"
+                    />
+                    <button
+                      type="button"
+                      disabled={isCheckingBackend}
+                      onClick={handleSaveCustomServerUrl}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
+                    >
+                      Save &amp; Test
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {/* 1. LANGUAGE SELECTION (English, Urdu, Punjabi, Hindi + Auto & World Languages) */}
-              <div className="p-3.5 rounded-2xl bg-slate-900/95 border border-sky-500/40 space-y-2.5">
+              <div id="zara-sec-language" className="p-3.5 rounded-2xl bg-slate-900/95 border border-sky-500/40 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-extrabold text-sky-300 flex items-center gap-1.5">
                     <Globe className="w-4 h-4 text-sky-400 shrink-0" />
@@ -1796,7 +2062,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* 2. NATURAL FEMALE AI VOICE & EMOTIONAL VOICE SETTINGS */}
-              <div className="p-3.5 rounded-2xl bg-slate-900/95 border border-pink-500/40 space-y-2.5">
+              <div id="zara-sec-elevenlabs" className="p-3.5 rounded-2xl bg-slate-900/95 border border-pink-500/40 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-extrabold text-pink-300 flex items-center gap-1.5">
                     <Volume2 className="w-4 h-4 text-pink-400 shrink-0" />
@@ -2074,215 +2340,227 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </div>
 
-                {/* Pakistani Female Replicated Voice (Google Gemini Voice Replication) */}
-                <div className="p-3 rounded-xl bg-slate-950/90 border border-emerald-500/35 space-y-2.5">
+                {/* ONE-STEP DIRECT FEMALE VOICE SUBMIT & ACTIVATE */}
+                <div
+                  id="zara-sec-add-voice"
+                  className="p-3 rounded-xl bg-slate-950/95 border border-emerald-500/45 space-y-2.5"
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs font-extrabold text-emerald-300">
-                        Pakistani Female Urdu Voice (Google Replication)
+                      <div className="text-xs font-extrabold text-emerald-300 flex items-center gap-1.5">
+                        <Mic className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Add &amp; Submit New Female Voice (1-Step)</span>
                       </div>
-                      <div className="text-[11px] text-slate-300/90 mt-0.5">
+                      <p className="text-[10px] text-slate-300/90 mt-0.5 leading-snug">
+                        Pick or record ONE female voice clip (5–30s) and tap Submit — it saves &amp; activates automatically!
+                      </p>
+                    </div>
+                    {directVoiceClip && (
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-950 border border-emerald-400/50 text-[10px] font-bold text-emerald-200 shrink-0">
+                        Ready · {directVoiceClip.durationSec}s
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="direct-voice-name-input"
+                      className="block text-[11px] font-bold text-slate-200"
+                    >
+                      New Voice Name
+                    </label>
+                    <input
+                      id="direct-voice-name-input"
+                      type="text"
+                      value={directVoiceName}
+                      onChange={(e) => setDirectVoiceName(e.target.value)}
+                      placeholder="Aaira Custom Female"
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-400 text-xs text-white placeholder:text-slate-500 outline-none"
+                    />
+                  </div>
+
+                  <input
+                    ref={directVoiceInputRef}
+                    type="file"
+                    accept="audio/*"
+                    onChange={(e) => handleCustomAudioFileChange('direct', e)}
+                    className="hidden"
+                  />
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => directVoiceInputRef.current?.click()}
+                      className="min-h-[44px] px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-100 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+                      <span>Pick Audio File</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleCustomRecorder('direct')}
+                      className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                        recordingSlot === 'direct'
+                          ? 'bg-rose-600 border-rose-400 text-white'
+                          : 'bg-slate-800 hover:bg-slate-700 border-white/10 text-slate-100'
+                      }`}
+                    >
+                      {recordingSlot === 'direct' ? (
+                        <>
+                          <Square className="w-3.5 h-3.5 shrink-0" />
+                          <span>Stop ({recordingSec}s)</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-3.5 h-3.5 shrink-0 text-cyan-300" />
+                          <span>Record 1 Clip</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isSubmittingDirectVoice || !directVoiceClip || recordingSlot !== null}
+                    onClick={handleDirectVoiceSubmit}
+                    className={`w-full min-h-[44px] px-3 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-colors ${
+                      isSubmittingDirectVoice || !directVoiceClip || recordingSlot !== null
+                        ? 'bg-slate-800 text-slate-400 cursor-not-allowed'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isSubmittingDirectVoice
+                        ? 'Submitting & Activating Female Voice...'
+                        : 'Submit & Activate Female Voice'}
+                    </span>
+                  </button>
+
+                  {directVoiceFeedback && (
+                    <div
+                      className={`px-2.5 py-2 rounded-xl border text-[11px] font-semibold ${
+                        directVoiceFeedback.ok
+                          ? 'bg-emerald-950/85 border-emerald-400/50 text-emerald-100'
+                          : 'bg-rose-950/85 border-rose-400/50 text-rose-100'
+                      }`}
+                    >
+                      {directVoiceFeedback.text}
+                    </div>
+                  )}
+
+                  {/* Optional Advanced Google Replication / Manual Voice ID */}
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedGoogleClone((p) => !p)}
+                    className="w-full min-h-[34px] text-[10px] font-semibold text-slate-400 hover:text-slate-200 underline underline-offset-2 cursor-pointer"
+                  >
+                    {showAdvancedGoogleClone
+                      ? 'Hide Advanced Google 2-Clip / Manual ID'
+                      : 'Advanced: Google 2-Clip Replication / Manual voice_ ID'}
+                  </button>
+
+                  {showAdvancedGoogleClone && (
+                    <div className="pt-2 border-t border-white/10 space-y-2">
+                      <div className="text-[11px] text-slate-300/90">
                         {customVoiceStatus?.configured
                           ? `${customVoiceStatus.enabled ? 'Active' : 'Paused'} · ${
                               customVoiceStatus.voiceIdPreview || 'voice_...'
                             } · ${customVoiceStatus.languageCode}`
-                          : 'Not Configured · ElevenLabs & Female Fallback Active'}
+                          : 'Optional Google Replication (requires Paid Tier GEMINI_API_KEY)'}
                       </div>
-                    </div>
-                  </div>
 
-                  {customVoiceStatus?.configured && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                      <button
-                        type="button"
-                        disabled={isTestingVoice}
-                        onClick={async () => {
-                          if (isTestingVoice) {
-                            audioService.stopAudio(true);
-                            setIsTestingVoice(false);
-                            return;
-                          }
-                          setIsTestingVoice(true);
-                          setVoiceTestNote('Testing Pakistani Urdu drama voice...');
-                          const res = await audioService.testZaraVoice(
-                            'urdu',
-                            normalizeToFemaleVoiceName(config.voiceName),
-                            config.emotionalVoiceEnabled !== false,
-                            'سنو! آخر تم نے اتنی دیر کیوں کر دی؟ میں کب سے تمہارا انتظار کر رہی ہوں… چلو اب مان بھی جاؤ۔',
-                            'ladai'
-                          );
-                          setVoiceTestNote(res.detail);
-                          setAppToast(res.detail);
-                          setIsTestingVoice(false);
-                        }}
-                        className="min-h-[44px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 shrink-0" />
-                        <span>Test Custom Voice</span>
-                      </button>
+                      {customVoiceStatus?.configured && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isTestingVoice}
+                            onClick={async () => {
+                              if (isTestingVoice) {
+                                audioService.stopAudio(true);
+                                setIsTestingVoice(false);
+                                return;
+                              }
+                              setIsTestingVoice(true);
+                              setVoiceTestNote('Testing Pakistani Urdu drama voice...');
+                              const res = await audioService.testZaraVoice(
+                                'urdu',
+                                normalizeToFemaleVoiceName(config.voiceName),
+                                config.emotionalVoiceEnabled !== false,
+                                'سنو! آخر تم نے اتنی دیر کیوں کر دی؟ میں کب سے تمہارا انتظار کر رہی ہوں… چلو اب مان بھی جاؤ۔',
+                                'ladai'
+                              );
+                              setVoiceTestNote(res.detail);
+                              setAppToast(res.detail);
+                              setIsTestingVoice(false);
+                            }}
+                            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Play className="w-3.5 h-3.5 shrink-0" />
+                            <span>Test Custom Voice</span>
+                          </button>
 
-                      <button
-                        type="button"
-                        disabled={isUpdatingCustomVoice}
-                        onClick={handleToggleCustomVoiceEnabled}
-                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center justify-center cursor-pointer ${
-                          customVoiceStatus.enabled
-                            ? 'bg-slate-900 border-amber-400/50 text-amber-200 hover:bg-slate-800'
-                            : 'bg-emerald-950 border-emerald-400/60 text-emerald-100 hover:bg-emerald-900'
-                        }`}
-                      >
-                        {customVoiceStatus.enabled ? 'Pause Custom Voice' : 'Enable Custom Voice'}
-                      </button>
+                          <button
+                            type="button"
+                            disabled={isUpdatingCustomVoice}
+                            onClick={handleToggleCustomVoiceEnabled}
+                            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-900 border border-amber-400/50 text-amber-200 text-[11px] font-extrabold cursor-pointer"
+                          >
+                            {customVoiceStatus.enabled ? 'Pause Custom Voice' : 'Enable Custom Voice'}
+                          </button>
 
-                      <button
-                        type="button"
-                        disabled={isUpdatingCustomVoice}
-                        onClick={handleClearCustomVoice}
-                        className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-900 hover:bg-rose-950/70 border border-rose-500/40 text-rose-200 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>Remove</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Step 1: Source Audio */}
-                  <div className="p-2.5 rounded-xl bg-slate-900/90 border border-white/10 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-white">
-                        1. Voice Sample (10–30s real Pakistani female speech)
-                      </span>
-                      {sourceClip && (
-                        <span className="text-[10px] font-bold text-emerald-300 shrink-0">
-                          Ready · {sourceClip.durationSec}s
-                        </span>
+                          <button
+                            type="button"
+                            disabled={isUpdatingCustomVoice}
+                            onClick={handleClearCustomVoice}
+                            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-900 border border-rose-500/40 text-rose-200 text-[11px] font-bold cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        </div>
                       )}
-                    </div>
-                    <input
-                      ref={sourceAudioInputRef}
-                      type="file"
-                      accept="audio/*"
-                      onChange={(e) => handleCustomAudioFileChange('source', e)}
-                      className="hidden"
-                    />
-                    <div className="grid grid-cols-2 gap-1.5">
+
+                      <input
+                        ref={sourceAudioInputRef}
+                        type="file"
+                        accept="audio/*"
+                        onChange={(e) => handleCustomAudioFileChange('source', e)}
+                        className="hidden"
+                      />
+                      <input
+                        ref={consentAudioInputRef}
+                        type="file"
+                        accept="audio/*"
+                        onChange={(e) => handleCustomAudioFileChange('consent', e)}
+                        className="hidden"
+                      />
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => sourceAudioInputRef.current?.click()}
+                          className="min-h-[38px] px-2.5 rounded-xl bg-slate-900 border border-white/10 text-[10px] font-bold text-slate-200 cursor-pointer"
+                        >
+                          {sourceClip ? `Sample ✓ (${sourceClip.durationSec}s)` : '1. Upload Sample'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => consentAudioInputRef.current?.click()}
+                          className="min-h-[38px] px-2.5 rounded-xl bg-slate-900 border border-white/10 text-[10px] font-bold text-slate-200 cursor-pointer"
+                        >
+                          {consentClip ? `Consent ✓ (${consentClip.durationSec}s)` : '2. Upload Consent'}
+                        </button>
+                      </div>
+
                       <button
                         type="button"
-                        onClick={() => sourceAudioInputRef.current?.click()}
-                        className="min-h-[44px] px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-100 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                        disabled={isCreatingCustomVoice || !sourceClip || !consentClip || recordingSlot !== null}
+                        onClick={handleCreateCustomVoice}
+                        className="w-full min-h-[38px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer"
                       >
-                        <Upload className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
-                        <span>Upload Speech</span>
+                        {isCreatingCustomVoice ? 'Creating Google Voice...' : 'Run Google 2-Clip Replication'}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCustomRecorder('source')}
-                        className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                          recordingSlot === 'source'
-                            ? 'bg-rose-600 border-rose-400 text-white'
-                            : 'bg-slate-800 hover:bg-slate-700 border-white/10 text-slate-100'
-                        }`}
-                      >
-                        {recordingSlot === 'source' ? (
-                          <>
-                            <Square className="w-3.5 h-3.5 shrink-0" />
-                            <span>Stop ({recordingSec}s)</span>
-                          </>
-                        ) : (
-                          <>
-                            <Mic className="w-3.5 h-3.5 shrink-0 text-cyan-300" />
-                            <span>Record Speech</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
 
-                  {/* Step 2: Consent Audio */}
-                  <div className="p-2.5 rounded-xl bg-slate-900/90 border border-white/10 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-white">
-                        2. Voice Owner Consent Clip
-                      </span>
-                      {consentClip && (
-                        <span className="text-[10px] font-bold text-emerald-300 shrink-0">
-                          Ready · {consentClip.durationSec}s
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[10px] text-slate-300 leading-relaxed bg-slate-950/90 px-2.5 py-2 rounded-lg border border-white/10">
-                      Same speaker must say clearly: &ldquo;I am the owner of this voice and I consent to Google using this voice to create a synthetic voice model.&rdquo;
-                    </p>
-                    <input
-                      ref={consentAudioInputRef}
-                      type="file"
-                      accept="audio/*"
-                      onChange={(e) => handleCustomAudioFileChange('consent', e)}
-                      className="hidden"
-                    />
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => consentAudioInputRef.current?.click()}
-                        className="min-h-[44px] px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-100 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Upload className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
-                        <span>Upload Consent</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCustomRecorder('consent')}
-                        className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                          recordingSlot === 'consent'
-                            ? 'bg-rose-600 border-rose-400 text-white'
-                            : 'bg-slate-800 hover:bg-slate-700 border-white/10 text-slate-100'
-                        }`}
-                      >
-                        {recordingSlot === 'consent' ? (
-                          <>
-                            <Square className="w-3.5 h-3.5 shrink-0" />
-                            <span>Stop ({recordingSec}s)</span>
-                          </>
-                        ) : (
-                          <>
-                            <Mic className="w-3.5 h-3.5 shrink-0 text-cyan-300" />
-                            <span>Record Consent</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Primary Action + Optional Existing Voice ID */}
-                  <div className="space-y-1.5">
-                    <button
-                      type="button"
-                      disabled={isCreatingCustomVoice || !sourceClip || !consentClip || recordingSlot !== null}
-                      onClick={handleCreateCustomVoice}
-                      className={`w-full min-h-[44px] px-3 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-colors ${
-                        isCreatingCustomVoice || !sourceClip || !consentClip || recordingSlot !== null
-                          ? 'bg-slate-800 text-slate-400 cursor-not-allowed'
-                          : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
-                      }`}
-                    >
-                      <span>
-                        {isCreatingCustomVoice
-                          ? 'Verifying & Creating Pakistani Voice...'
-                          : 'Verify & Create Custom Voice'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowManualVoiceInput((prev) => !prev)}
-                      className="w-full min-h-[36px] text-[11px] font-semibold text-slate-400 hover:text-slate-200 underline underline-offset-2 cursor-pointer"
-                    >
-                      {showManualVoiceInput
-                        ? 'Hide existing Voice ID option'
-                        : 'Already have a Google voice_... ID? Enter it here'}
-                    </button>
-
-                    {showManualVoiceInput && (
                       <div className="flex gap-1.5">
                         <input
                           type="text"
@@ -2290,29 +2568,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onChange={(e) => setManualVoiceIdDraft(e.target.value)}
                           placeholder="voice_..."
                           aria-label="Existing Google Custom Voice ID"
-                          className="flex-1 min-h-[44px] px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder:text-slate-500"
+                          className="flex-1 min-h-[38px] px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder:text-slate-500"
                         />
                         <button
                           type="button"
                           disabled={isUpdatingCustomVoice}
                           onClick={handleSaveManualVoiceId}
-                          className="min-h-[44px] px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
+                          className="min-h-[38px] px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
                         >
                           Save ID
                         </button>
                       </div>
-                    )}
-                  </div>
 
-                  {customVoiceFeedback && (
-                    <div
-                      className={`px-2.5 py-2 rounded-xl border text-[11px] font-semibold ${
-                        customVoiceFeedback.ok
-                          ? 'bg-emerald-950/80 border-emerald-400/40 text-emerald-100'
-                          : 'bg-rose-950/80 border-rose-400/40 text-rose-100'
-                      }`}
-                    >
-                      {customVoiceFeedback.text}
+                      {customVoiceFeedback && (
+                        <div
+                          className={`px-2.5 py-2 rounded-xl border text-[11px] font-semibold ${
+                            customVoiceFeedback.ok
+                              ? 'bg-emerald-950/80 border-emerald-400/40 text-emerald-100'
+                              : 'bg-rose-950/80 border-rose-400/40 text-rose-100'
+                          }`}
+                        >
+                          {customVoiceFeedback.text}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

@@ -48,6 +48,15 @@ object ElevenLabsKeystoreVault {
         val error: String = ""
     )
 
+    data class VoiceCloneResult(
+        val ok: Boolean,
+        val voiceId: String = "",
+        val voiceName: String = "",
+        val statusCode: Int = 0,
+        val message: String = "",
+        val error: String = ""
+    )
+
     private fun prefs(context: Context): SharedPreferences {
         return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
@@ -418,6 +427,132 @@ object ElevenLabsKeystoreVault {
             statusCode = lastHttpCode,
             error = lastErrorMsg
         )
+    }
+
+    fun cloneFemaleVoiceSingleClip(
+        context: Context,
+        voiceNameRaw: String,
+        audioBase64Raw: String,
+        mimeTypeRaw: String,
+        apiKeyOverride: String? = null
+    ): VoiceCloneResult {
+        val cleanedBase64 = audioBase64Raw
+            .substringAfter("base64,", audioBase64Raw)
+            .replace(Regex("\\s+"), "")
+            .trim()
+        if (cleanedBase64.isEmpty()) {
+            return VoiceCloneResult(ok = false, statusCode = 400, error = "Please record or upload one audio clip first.")
+        }
+
+        val audioBytes = try {
+            Base64.decode(cleanedBase64, Base64.DEFAULT)
+        } catch (_: Exception) {
+            return VoiceCloneResult(ok = false, statusCode = 400, error = "Invalid audio encoding. Please pick a valid MP3/WAV/M4A/WEBM file.")
+        }
+
+        if (audioBytes.size < 256 || audioBytes.size > 12 * 1024 * 1024) {
+            return VoiceCloneResult(ok = false, statusCode = 400, error = "Audio clip must be between 1KB and 12MB.")
+        }
+
+        val trimmedOverride = apiKeyOverride?.trim().orEmpty()
+        val apiKey = trimmedOverride.takeIf { it.isNotEmpty() } ?: getDecryptedApiKey(context)
+        if (apiKey.isNullOrBlank()) {
+            return VoiceCloneResult(
+                ok = false,
+                statusCode = 401,
+                error = "Please enter your ElevenLabs API key first so your new female voice can be saved & activated."
+            )
+        }
+
+        val safeName = voiceNameRaw.trim().ifEmpty { "Aaira Custom Female" }.take(60)
+        val lowerMime = mimeTypeRaw.lowercase()
+        val ext = when {
+            lowerMime.contains("wav") -> "wav"
+            lowerMime.contains("mp4") || lowerMime.contains("m4a") || lowerMime.contains("aac") -> "m4a"
+            lowerMime.contains("ogg") -> "ogg"
+            lowerMime.contains("webm") -> "webm"
+            else -> "mp3"
+        }
+        val contentMime = if (lowerMime.startsWith("audio/")) lowerMime.substringBefore(';') else "audio/$ext"
+
+        val boundary = "----AairaElevenBoundary${System.currentTimeMillis()}"
+        var conn: HttpsURLConnection? = null
+        return try {
+            val url = URL("https://api.elevenlabs.io/v1/voices/add")
+            conn = (url.openConnection() as HttpsURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 45000
+                doOutput = true
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                setRequestProperty("xi-api-key", apiKey)
+            }
+
+            BufferedOutputStream(conn.outputStream).use { out ->
+                fun writeField(name: String, value: String) {
+                    val part = "--$boundary\r\n" +
+                        "Content-Disposition: form-data; name=\"$name\"\r\n\r\n" +
+                        "$value\r\n"
+                    out.write(part.toByteArray(StandardCharsets.UTF_8))
+                }
+                writeField("name", safeName)
+                writeField("description", "Aaira AI custom expressive female companion voice")
+                writeField("remove_background_noise", "true")
+
+                val fileHeader = "--$boundary\r\n" +
+                    "Content-Disposition: form-data; name=\"files\"; filename=\"aaira_voice.$ext\"\r\n" +
+                    "Content-Type: $contentMime\r\n\r\n"
+                out.write(fileHeader.toByteArray(StandardCharsets.UTF_8))
+                out.write(audioBytes)
+                out.write("\r\n--$boundary--\r\n".toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+            }
+
+            val code = conn.responseCode
+            val bodyText = try {
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                stream?.bufferedReader()?.use { it.readText() }?.take(1000).orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+
+            if (code in 200..299) {
+                val parsed = JSONObject(bodyText)
+                val newVoiceId = parsed.optString("voice_id", "").trim()
+                if (!isValidVoiceId(newVoiceId)) {
+                    VoiceCloneResult(ok = false, statusCode = code, error = "ElevenLabs created voice, but returned an invalid Voice ID.")
+                } else {
+                    saveSettings(context, trimmedOverride.ifEmpty { null }, newVoiceId)
+                    updateConnectionStatus(context, "connected", "")
+                    VoiceCloneResult(
+                        ok = true,
+                        voiceId = newVoiceId,
+                        voiceName = safeName,
+                        statusCode = code,
+                        message = "New female voice \"$safeName\" activated (ID: $newVoiceId)."
+                    )
+                }
+            } else {
+                val errMsg = when (code) {
+                    401 -> "Invalid ElevenLabs API key (HTTP 401). Please check your key."
+                    402, 403 -> "Your ElevenLabs plan does not allow Instant Voice Cloning (HTTP $code). Paste a pre-made Female Voice ID or upgrade ElevenLabs Creator+."
+                    429 -> "ElevenLabs voice limit or rate limit reached (HTTP 429)."
+                    else -> mapElevenLabsError(code, bodyText)
+                }
+                updateConnectionStatus(context, "error", errMsg)
+                VoiceCloneResult(ok = false, statusCode = code, error = errMsg)
+            }
+        } catch (_: Exception) {
+            val errMsg = "Network error reaching ElevenLabs voice upload. Check internet connection."
+            updateConnectionStatus(context, "error", errMsg)
+            VoiceCloneResult(ok = false, statusCode = 0, error = errMsg)
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun mapElevenLabsError(code: Int, rawBody: String): String {

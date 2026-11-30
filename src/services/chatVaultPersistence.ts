@@ -551,7 +551,41 @@ export async function reconcileDurableChatVault(
 
 // ======================== WAKEUP-AWARE API CLIENT (WITH AUTOMATIC OWNER AUTH HEADERS) ========================
 
+export type ApiConnectionIssueState = 'ok' | 'proxy_auth_required' | 'network_error';
+
+let lastApiConnectionIssue: ApiConnectionIssueState = 'ok';
+
+export function getLastApiConnectionIssue(): ApiConnectionIssueState {
+  return lastApiConnectionIssue;
+}
+
+function setApiConnectionIssue(next: ApiConnectionIssueState) {
+  if (lastApiConnectionIssue === next) return;
+  lastApiConnectionIssue = next;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('zara-api-connection-state', {
+        detail: { state: next },
+      })
+    );
+  }
+}
+
+export function isProxyAuthGateResponse(res: Response): boolean {
+  const resUrl = (res.url || '').toLowerCase();
+  if (resUrl.includes('__cookie_check') || resUrl.includes('accounts.google.com')) {
+    return true;
+  }
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const isZaraBackend = res.headers.get('x-zara-app') === 'ready';
+  if (!isZaraBackend && res.redirected && contentType.includes('text/html')) {
+    return true;
+  }
+  return false;
+}
+
 function isWarmupOrGatewayResponse(res: Response): boolean {
+  if (isProxyAuthGateResponse(res)) return false;
   if (res.status === 502 || res.status === 503 || res.status === 504) return true;
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const isZaraBackend = res.headers.get('x-zara-app') === 'ready';
@@ -569,13 +603,19 @@ export async function waitUntilServerAwake(maxPolls = 5, intervalMs = 1500): Pro
         cache: 'no-store',
         credentials: 'include',
       });
+      if (isProxyAuthGateResponse(probe)) {
+        setApiConnectionIssue('proxy_auth_required');
+        return false;
+      }
       if (probe.status === 200) {
         if (probe.headers.get('x-zara-app') === 'ready') {
+          setApiConnectionIssue('ok');
           return true;
         }
         try {
           const data = await probe.json();
           if (data && (data.service === 'zara' || data.ok === true)) {
+            setApiConnectionIssue('ok');
             return true;
           }
         } catch {}
@@ -590,7 +630,8 @@ export async function waitUntilServerAwake(maxPolls = 5, intervalMs = 1500): Pro
  * Wraps fetch() for /api/* calls:
  * 1. Automatically attaches cryptographic Firebase Owner Bearer token (when verified & unlocked)
  *    or X-Zara-Guest-Lock: 1 (when Guest-Safe Lock is active).
- * 2. Rides through Cloud Run container cold-starts seamlessly without page reloads.
+ * 2. Fails fast when Cloud Run preview proxy gates requests to /__cookie_check.html.
+ * 3. Rides through Cloud Run container cold-starts seamlessly without page reloads.
  */
 export async function fetchWithContainerWakeup(
   input: string,
@@ -600,7 +641,7 @@ export async function fetchWithContainerWakeup(
     onWakingUp?: () => void;
   }
 ): Promise<Response> {
-  const maxRetries = options?.maxWakeRetries ?? 3;
+  const maxRetries = options?.maxWakeRetries ?? 2;
   let lastErr: unknown = null;
 
   const ownerHeaders = await getOwnerAuthHeaders();
@@ -629,22 +670,35 @@ export async function fetchWithContainerWakeup(
         credentials: init?.credentials || 'include',
       });
 
+      if (isProxyAuthGateResponse(res)) {
+        setApiConnectionIssue('proxy_auth_required');
+        return res;
+      }
+
       if (!isWarmupOrGatewayResponse(res)) {
+        setApiConnectionIssue('ok');
         return res;
       }
 
       if (attempt < maxRetries) {
         options?.onWakingUp?.();
-        await waitUntilServerAwake(3, 1400 + attempt * 500);
+        const awake = await waitUntilServerAwake(2, 1200 + attempt * 400);
+        if (!awake && lastApiConnectionIssue === 'proxy_auth_required') {
+          return res;
+        }
         continue;
       }
       return res;
     } catch (err) {
       lastErr = err;
+      setApiConnectionIssue('network_error');
       if (attempt < maxRetries) {
         options?.onWakingUp?.();
-        await new Promise((r) => setTimeout(r, 1400 + attempt * 700));
-        await waitUntilServerAwake(2, 1200);
+        await new Promise((r) => setTimeout(r, 1000 + attempt * 500));
+        const awake = await waitUntilServerAwake(1, 1000);
+        if (!awake && lastApiConnectionIssue === 'proxy_auth_required') {
+          break;
+        }
         continue;
       }
     }

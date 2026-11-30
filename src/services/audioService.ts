@@ -1610,6 +1610,21 @@ class AudioManager {
       if (played || myPlaybackId !== this.activePlaybackId) return;
     }
 
+    // In APK with Android Keystore ElevenLabs key saved, speak directly via HTTPS api.elevenlabs.io
+    // BEFORE calling /api/tts so blocked proxy cookies never delay or downgrade to robotic TTS.
+    if (!options?.base64Audio && shouldPreferNativeKeystoreEleven) {
+      const nativeRes = await this.speakViaNativeElevenLabsKeystore({
+        text: cleanCheck,
+        emotionMode: options?.emotionMode,
+        emotionalVoiceEnabled: options?.emotionalVoiceEnabled,
+        rate,
+        waitForPlaybackEnd: true,
+        onStart: options?.onStart,
+        onEnd: options?.onEnd,
+      });
+      if (nativeRes.ok || myPlaybackId !== this.activePlaybackId) return;
+    }
+
     const ownerSnap = getOwnerAuthSnapshot();
     const verifiedOwner = ownerSnap.isOwnerVerified;
     const synth = await this.fetchTtsWithDeduplication({
@@ -2314,6 +2329,161 @@ class AudioManager {
     }
   }
 
+  async cloneFemaleVoiceSingleClip(params: {
+    audioBase64: string;
+    mimeType: string;
+    voiceName?: string;
+    apiKey?: string;
+  }): Promise<{
+    ok: boolean;
+    voiceId?: string;
+    voiceName?: string;
+    message?: string;
+    error?: string;
+    status?: ElevenLabsVoiceStatus;
+  }> {
+    const cleanVoiceName = (params.voiceName || 'Aaira Custom Female').trim().slice(0, 60) || 'Aaira Custom Female';
+    const cleanKey = (params.apiKey || '').trim();
+    const bridge = typeof window !== 'undefined' ? (window as any).ZaraAndroidBridge : null;
+    const hasNativeCloneBridge = Boolean(bridge?.cloneElevenLabsVoiceFromBase64);
+    const hasSavedKeystoreKey = this.hasNativeElevenKeystoreKey();
+
+    if (hasNativeCloneBridge && (hasSavedKeystoreKey || cleanKey)) {
+      const requestId = `elclone_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const nativeResult = await new Promise<{
+        ok: boolean;
+        voiceId?: string;
+        voiceName?: string;
+        message?: string;
+        error?: string;
+        status?: ElevenLabsVoiceStatus;
+      }>((resolve) => {
+        let settled = false;
+        const timer = window.setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          window.removeEventListener('zara-elevenlabs-clone-result', onResult as EventListener);
+          resolve({
+            ok: false,
+            error: 'Voice upload timed out. Try a shorter 5–20 second clip.',
+          });
+        }, 48000);
+
+        const onResult = (ev: Event) => {
+          const detail = (ev as CustomEvent)?.detail;
+          if (!detail || detail.requestId !== requestId) return;
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          window.removeEventListener('zara-elevenlabs-clone-result', onResult as EventListener);
+          resolve({
+            ok: Boolean(detail.ok),
+            voiceId: detail.voiceId || undefined,
+            voiceName: detail.voiceName || cleanVoiceName,
+            message: detail.message || '',
+            error: detail.error || '',
+            status: detail.status || undefined,
+          });
+        };
+
+        window.addEventListener('zara-elevenlabs-clone-result', onResult as EventListener);
+        try {
+          const started = bridge.cloneElevenLabsVoiceFromBase64(
+            requestId,
+            cleanVoiceName,
+            params.audioBase64,
+            params.mimeType || 'audio/webm',
+            cleanKey
+          );
+          if (!started) {
+            settled = true;
+            window.clearTimeout(timer);
+            window.removeEventListener('zara-elevenlabs-clone-result', onResult as EventListener);
+            resolve({
+              ok: false,
+              error: 'Could not start native Android voice upload.',
+            });
+          }
+        } catch (err: any) {
+          settled = true;
+          window.clearTimeout(timer);
+          window.removeEventListener('zara-elevenlabs-clone-result', onResult as EventListener);
+          resolve({
+            ok: false,
+            error: err?.message || 'Android bridge error during voice upload.',
+          });
+        }
+      });
+
+      if (nativeResult.ok && nativeResult.voiceId) {
+        this.setPreferredElevenLabsVoiceId(nativeResult.voiceId);
+        this.clearLocalTtsCache();
+        // Best-effort sync to server session vault as well if reachable
+        try {
+          const authHeaders = await getOwnerAuthHeaders();
+          fetchWithContainerWakeup(
+            '/api/voices/elevenlabs/config',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...authHeaders },
+              body: JSON.stringify({
+                voiceId: nativeResult.voiceId,
+                ...(cleanKey ? { apiKey: cleanKey } : {}),
+              }),
+            },
+            { maxWakeRetries: 0 }
+          ).catch(() => {});
+        } catch {}
+      }
+      const status = nativeResult.status || (await this.getElevenLabsVoiceStatus());
+      return { ...nativeResult, status };
+    }
+
+    // Web / Server proxy path
+    try {
+      const authHeaders = await getOwnerAuthHeaders();
+      const res = await fetchWithContainerWakeup(
+        '/api/voices/clone-direct',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
+          body: JSON.stringify({
+            audioBase64: params.audioBase64,
+            mimeType: params.mimeType || 'audio/webm',
+            voiceName: cleanVoiceName,
+            apiKey: cleanKey || undefined,
+          }),
+        },
+        { maxWakeRetries: 1 }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok && data.voiceId) {
+        this.setPreferredElevenLabsVoiceId(data.voiceId);
+        this.clearLocalTtsCache();
+        return {
+          ok: true,
+          voiceId: data.voiceId,
+          voiceName: data.voiceName || cleanVoiceName,
+          message: data.message || `New female voice activated (${data.voiceId}).`,
+          status: data.status,
+        };
+      }
+      return {
+        ok: false,
+        error: data.error || `Could not submit female voice (HTTP ${res.status}).`,
+        status: data.status,
+      };
+    } catch (err: any) {
+      return {
+        ok: false,
+        error: err?.message || 'Network error submitting female voice.',
+      };
+    }
+  }
+
   async testZaraVoice(
     language = 'auto',
     voiceName = 'Zephyr',
@@ -2331,6 +2501,25 @@ class AudioManager {
         : language === 'hindi'
         ? 'नमस्ते! मैं आयरा हूँ, आपकी आवाज़ बिल्कुल साफ़ और नैचुरल है।'
         : 'السلام علیکم! میں آئرہ ہوں، آپ کی آواز بالکل صاف اور قدرتی ہے۔');
+
+    // Prioritize Android Keystore ElevenLabs directly before /api/tts in APK
+    if (this.hasNativeElevenKeystoreKey()) {
+      const nativeEleven = await this.speakViaNativeElevenLabsKeystore({
+        text: sample,
+        emotionMode: emotionModeOverride,
+        emotionalVoiceEnabled,
+        rate: 1.0,
+        waitForPlaybackEnd: false,
+      });
+      if (nativeEleven.ok) {
+        return {
+          ok: true,
+          channel: 'neural_tts',
+          detail: nativeEleven.message || 'Natural ElevenLabs female voice played via Android Keystore.',
+        };
+      }
+    }
+
     try {
       const synth = await this.fetchTtsWithDeduplication({
         text: sample,
@@ -2366,7 +2555,7 @@ class AudioManager {
         return {
           ok: true,
           channel: 'native_android_tts',
-          detail: 'Native Android TextToSpeech fallback played on speaker.',
+          detail: 'Cloud neural voice unavailable — Android device TTS fallback played.',
         };
       }
     }
@@ -2376,7 +2565,7 @@ class AudioManager {
       return {
         ok: true,
         channel: 'browser_tts',
-        detail: 'Browser female speech fallback completed.',
+        detail: 'Cloud neural voice unavailable — browser speech fallback played.',
       };
     }
 

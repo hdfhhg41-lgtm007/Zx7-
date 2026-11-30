@@ -31,6 +31,7 @@ class ZaraForegroundVoiceService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile private var foregroundStarted: Boolean = false
     private var mediaState: String = "stopped" // playing | paused | stopped
     private var mediaTitle: String = "Aaira AI Companion"
     private var mediaSubtitle: String = "Background voice companion ready"
@@ -74,10 +75,35 @@ class ZaraForegroundVoiceService : Service() {
         createNotificationChannel()
     }
 
+    private fun ensureForegroundBeforeStop() {
+        if (!foregroundStarted) {
+            startForegroundSafely()
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
 
+        if (intent == null) {
+            val fgEnabled = ZaraBridgeContract.prefs(this).getBoolean(ZaraBridgeContract.KEY_FOREGROUND_VOICE_ENABLED, false)
+            if (!fgEnabled || !hasPerm(Manifest.permission.RECORD_AUDIO)) {
+                ensureForegroundBeforeStop()
+                stopServiceCompletely()
+                return START_NOT_STICKY
+            }
+            if (!startForegroundSafely()) {
+                isRunning = false
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            acquireWakeLockSafely()
+            isRunning = true
+            broadcastState(true)
+            return START_STICKY
+        }
+
         if (action == ACTION_STOP_FOREGROUND_VOICE) {
+            ensureForegroundBeforeStop()
             stopServiceCompletely()
             return START_NOT_STICKY
         }
@@ -102,6 +128,7 @@ class ZaraForegroundVoiceService : Service() {
             }
 
             if (mediaState == "stopped" && !ZaraBridgeContract.prefs(this).getBoolean(ZaraBridgeContract.KEY_FOREGROUND_VOICE_ENABLED, false)) {
+                ensureForegroundBeforeStop()
                 stopServiceCompletely()
                 return START_NOT_STICKY
             }
@@ -121,6 +148,7 @@ class ZaraForegroundVoiceService : Service() {
             requestPlaybackAudioFocus()
             broadcastMediaControl("play")
             startForegroundSafely()
+            isRunning = true
             return START_STICKY
         }
 
@@ -129,6 +157,7 @@ class ZaraForegroundVoiceService : Service() {
             pausedByTransientFocusLoss = false
             broadcastMediaControl("pause")
             startForegroundSafely()
+            isRunning = true
             return START_STICKY
         }
 
@@ -138,6 +167,7 @@ class ZaraForegroundVoiceService : Service() {
             requestPlaybackAudioFocus()
             broadcastMediaControl("resume")
             startForegroundSafely()
+            isRunning = true
             return START_STICKY
         }
 
@@ -147,18 +177,19 @@ class ZaraForegroundVoiceService : Service() {
             abandonPlaybackAudioFocus()
             broadcastMediaControl("stop")
             if (!ZaraBridgeContract.prefs(this).getBoolean(ZaraBridgeContract.KEY_FOREGROUND_VOICE_ENABLED, false)) {
+                ensureForegroundBeforeStop()
                 stopServiceCompletely()
                 return START_NOT_STICKY
             }
             startForegroundSafely()
+            isRunning = true
             return START_STICKY
         }
 
         // Standard foreground voice listening requires RECORD_AUDIO
         if (!hasPerm(Manifest.permission.RECORD_AUDIO) && mediaState == "stopped") {
-            isRunning = false
-            broadcastState(false)
-            stopSelf()
+            ensureForegroundBeforeStop()
+            stopServiceCompletely()
             return START_NOT_STICKY
         }
 
@@ -182,13 +213,17 @@ class ZaraForegroundVoiceService : Service() {
             .apply()
         abandonPlaybackAudioFocus()
         isRunning = false
+        foregroundStarted = false
         mediaState = "stopped"
         broadcastState(false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) {
         }
         stopSelf()
     }
@@ -364,6 +399,7 @@ class ZaraForegroundVoiceService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            foregroundStarted = true
             true
         } catch (_: Exception) {
             false
@@ -377,6 +413,7 @@ class ZaraForegroundVoiceService : Service() {
     override fun onDestroy() {
         abandonPlaybackAudioFocus()
         isRunning = false
+        foregroundStarted = false
         broadcastState(false)
         try {
             wakeLock?.let { if (it.isHeld) it.release() }

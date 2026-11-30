@@ -31,6 +31,7 @@ import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -479,6 +480,29 @@ class MainActivity : AppCompatActivity() {
                 """.trimIndent()
                 view?.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
             }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                // Prevent renderer crash/OOM from killing the entire Android Activity
+                try {
+                    val parent = webView.parent as? android.view.ViewGroup
+                    val reloadUrl = webView.url?.takeIf { it.startsWith("https://") }
+                        ?: if (hasBundledWwwAssets) NATIVE_START_URL else ZARA_WEB_URL
+                    parent?.removeView(webView)
+                    webView.destroy()
+                    webView = WebView(this@MainActivity).apply {
+                        setBackgroundColor(0xFF070313.toInt())
+                        overScrollMode = View.OVER_SCROLL_NEVER
+                    }
+                    setContentView(webView)
+                    configureWebView()
+                    webView.loadUrl(reloadUrl)
+                } catch (_: Exception) {
+                }
+                return true
+            }
         }
 
         webView.addJavascriptInterface(ZaraAndroidBridge(), "ZaraAndroidBridge")
@@ -736,13 +760,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncForegroundMediaState(state: String, title: String, subtitle: String) {
         try {
+            val normalizedState = state.trim().lowercase(Locale.ROOT)
+            val fgEnabled = ZaraBridgeContract.prefs(this).getBoolean(ZaraBridgeContract.KEY_FOREGROUND_VOICE_ENABLED, false)
+            if (normalizedState == "stopped" && !ZaraForegroundVoiceService.isRunning && !fgEnabled) {
+                return
+            }
             val svc = Intent(this, ZaraForegroundVoiceService::class.java).apply {
                 action = ZaraBridgeContract.ACTION_MEDIA_PLAYBACK_SYNC
-                putExtra(ZaraBridgeContract.EXTRA_MEDIA_STATE, state)
+                putExtra(ZaraBridgeContract.EXTRA_MEDIA_STATE, normalizedState)
                 putExtra(ZaraBridgeContract.EXTRA_MEDIA_TITLE, title)
                 putExtra(ZaraBridgeContract.EXTRA_MEDIA_SUBTITLE, subtitle)
             }
-            ContextCompat.startForegroundService(this, svc)
+            if (ZaraForegroundVoiceService.isRunning) {
+                startService(svc)
+            } else {
+                ContextCompat.startForegroundService(this, svc)
+            }
         } catch (_: Exception) {
         }
     }
@@ -842,12 +875,19 @@ class MainActivity : AppCompatActivity() {
             return try {
                 if (enabled) {
                     if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
-                        runOnUiThread { requestAllRuntimePermissionsInternal() }
+                        // Do NOT auto-launch runtime permission dialog during cold boot;
+                        // wait until user grants mic permission or taps Enable/Mic.
                         return false
                     }
-                    ContextCompat.startForegroundService(this@MainActivity, svc)
+                    if (ZaraWakeWordService.isRunning) {
+                        startService(svc)
+                    } else {
+                        ContextCompat.startForegroundService(this@MainActivity, svc)
+                    }
                 } else {
-                    stopService(svc)
+                    if (ZaraWakeWordService.isRunning) {
+                        stopService(svc)
+                    }
                 }
                 true
             } catch (_: Exception) {
@@ -1404,6 +1444,38 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun cloneElevenLabsVoiceFromBase64(
+            requestId: String,
+            voiceName: String,
+            audioBase64: String,
+            mimeType: String,
+            apiKeyOverride: String
+        ): Boolean {
+            elevenExecutor.execute {
+                val res = ElevenLabsKeystoreVault.cloneFemaleVoiceSingleClip(
+                    context = this@MainActivity,
+                    voiceNameRaw = voiceName,
+                    audioBase64Raw = audioBase64,
+                    mimeTypeRaw = mimeType,
+                    apiKeyOverride = apiKeyOverride
+                )
+                val statusJson = ElevenLabsKeystoreVault.getStatusJson(this@MainActivity)
+                val payload = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", res.ok)
+                    put("voiceId", res.voiceId)
+                    put("voiceName", res.voiceName)
+                    put("statusCode", res.statusCode)
+                    put("message", res.message)
+                    put("error", res.error)
+                    put("status", statusJson)
+                }
+                dispatchJsCallback("window.onZaraElevenLabsCloneResult && window.onZaraElevenLabsCloneResult($payload);")
+            }
+            return true
+        }
+
+        @JavascriptInterface
         fun pauseNativeElevenLabsAudio(): Boolean {
             return pauseNativeElevenLabsPlayerInternal()
         }
@@ -1422,13 +1494,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun syncMediaPlaybackNotification(state: String, title: String, subtitle: String): Boolean {
             return try {
-                val svc = Intent(this@MainActivity, ZaraForegroundVoiceService::class.java).apply {
-                    action = ZaraBridgeContract.ACTION_MEDIA_PLAYBACK_SYNC
-                    putExtra(ZaraBridgeContract.EXTRA_MEDIA_STATE, state)
-                    putExtra(ZaraBridgeContract.EXTRA_MEDIA_TITLE, title)
-                    putExtra(ZaraBridgeContract.EXTRA_MEDIA_SUBTITLE, subtitle)
-                }
-                ContextCompat.startForegroundService(this@MainActivity, svc)
+                syncForegroundMediaState(state, title, subtitle)
                 true
             } catch (_: Exception) {
                 false
