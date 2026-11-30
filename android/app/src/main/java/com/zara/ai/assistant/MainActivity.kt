@@ -14,6 +14,8 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -45,9 +47,12 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
@@ -71,6 +76,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var nativeTts: TextToSpeech? = null
     @Volatile private var nativeTtsReady = false
+    private var elevenMediaPlayer: MediaPlayer? = null
+    private val elevenExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var activeElevenRequestId: String = ""
+    @Volatile private var elevenPaused: Boolean = false
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var torchEnabled = false
@@ -165,7 +174,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 ZaraWakeWordService.ACTION_WAKE_WORD_DETECTED -> {
                     val payload = JSONObject().apply {
-                        put("phrase", intent.getStringExtra("phrase") ?: "hey zara")
+                        put("phrase", intent.getStringExtra("phrase") ?: ZaraBridgeContract.DEFAULT_WAKE_PHRASE)
                         put("heard", intent.getStringExtra("heard") ?: "")
                         put("source", intent.getStringExtra("source") ?: "native_wake")
                     }
@@ -182,11 +191,20 @@ class MainActivity : AppCompatActivity() {
                 ZaraBridgeContract.ACTION_MEDIA_CONTROL -> {
                     val mediaAction = (intent.getStringExtra(ZaraBridgeContract.EXTRA_MEDIA_ACTION) ?: "stop")
                         .replace("'", "")
-                    if (mediaAction == "pause" || mediaAction == "stop") {
+                    if (mediaAction == "pause") {
                         try {
                             nativeTts?.stop()
                         } catch (_: Exception) {
                         }
+                        pauseNativeElevenLabsPlayerInternal()
+                    } else if (mediaAction == "resume" || mediaAction == "play") {
+                        resumeNativeElevenLabsPlayerInternal()
+                    } else if (mediaAction == "stop") {
+                        try {
+                            nativeTts?.stop()
+                        } catch (_: Exception) {
+                        }
+                        stopNativeElevenLabsPlayerInternal()
                     }
                     dispatchJsCallback("window.onAssistantMediaControl && window.onAssistantMediaControl('$mediaAction');")
                 }
@@ -451,10 +469,10 @@ class MainActivity : AppCompatActivity() {
                     </head>
                     <body>
                       <div class="card">
-                        <div class="badge">ZARA</div>
-                        <h2>Zara Studio Connecting...</h2>
-                        <p>Check your internet connection or tap Retry while the server wakes up.</p>
-                        <button onclick="window.location.replace('$safeTarget')">Retry Zara Studio</button>
+                        <div class="badge">AAIRA</div>
+                        <h2>Aaira AI Connecting...</h2>
+                        <p>Check your internet connection or tap Retry while Aaira wakes up.</p>
+                        <button onclick="window.location.replace('$safeTarget')">Retry Aaira AI</button>
                       </div>
                     </body>
                     </html>
@@ -564,6 +582,179 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private fun playElevenLabsBytesOnAndroidAudio(
+        requestId: String,
+        mp3Bytes: ByteArray,
+        speed: Float,
+        labelText: String
+    ): Boolean {
+        return try {
+            val safeReqId = requestId.replace(Regex("[^A-Za-z0-9_-]"), "").ifEmpty { "active" }
+            val cacheFile = File(cacheDir, "aaira_eleven_${safeReqId}.mp3")
+            FileOutputStream(cacheFile).use { fos ->
+                fos.write(mp3Bytes)
+                fos.flush()
+            }
+
+            runOnUiThread {
+                if (requestId != activeElevenRequestId) {
+                    try { cacheFile.delete() } catch (_: Exception) {}
+                    return@runOnUiThread
+                }
+                stopNativeElevenLabsPlayerInternal(notifyStopped = false)
+                try {
+                    cacheDir.listFiles()?.forEach { f ->
+                        if (f.name.startsWith("aaira_eleven_") && f.name.endsWith(".mp3") && f.absolutePath != cacheFile.absolutePath) {
+                            f.delete()
+                        }
+                    }
+                } catch (_: Exception) {}
+                ensureSpeakerAudioRouteInternal()
+
+                val player = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    setDataSource(cacheFile.absolutePath)
+                    setOnPreparedListener { mp ->
+                        if (requestId != activeElevenRequestId) {
+                            try {
+                                mp.release()
+                            } catch (_: Exception) {
+                            }
+                            return@setOnPreparedListener
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            try {
+                                val safeSpeed = speed.coerceIn(0.8f, 1.3f)
+                                mp.playbackParams = PlaybackParams().setSpeed(safeSpeed)
+                            } catch (_: Exception) {
+                            }
+                        }
+                        elevenPaused = false
+                        mp.start()
+                        syncForegroundMediaState("playing", "Aaira Speaking", labelText.take(80))
+                        dispatchElevenPlaybackState("playing", "")
+                    }
+                    setOnCompletionListener { mp ->
+                        try {
+                            mp.release()
+                        } catch (_: Exception) {
+                        }
+                        if (elevenMediaPlayer === mp) {
+                            elevenMediaPlayer = null
+                        }
+                        elevenPaused = false
+                        try {
+                            cacheFile.delete()
+                        } catch (_: Exception) {
+                        }
+                        syncForegroundMediaState("stopped", "Aaira Voice Ready", "Tap Play or ask Aaira")
+                        dispatchElevenPlaybackState("stopped", "")
+                    }
+                    setOnErrorListener { mp, what, extra ->
+                        try {
+                            mp.release()
+                        } catch (_: Exception) {
+                        }
+                        if (elevenMediaPlayer === mp) {
+                            elevenMediaPlayer = null
+                        }
+                        elevenPaused = false
+                        syncForegroundMediaState("stopped", "Aaira Voice Ready", "Playback error")
+                        dispatchElevenPlaybackState("error", "Android audio playback error ($what/$extra)")
+                        true
+                    }
+                    prepareAsync()
+                }
+                elevenMediaPlayer = player
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun pauseNativeElevenLabsPlayerInternal(): Boolean {
+        return try {
+            val mp = elevenMediaPlayer ?: return false
+            if (mp.isPlaying) {
+                mp.pause()
+                elevenPaused = true
+                syncForegroundMediaState("paused", "Aaira Paused", "Tap Resume to continue Aaira")
+                dispatchElevenPlaybackState("paused", "")
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun resumeNativeElevenLabsPlayerInternal(): Boolean {
+        return try {
+            val mp = elevenMediaPlayer ?: return false
+            if (elevenPaused) {
+                ensureSpeakerAudioRouteInternal()
+                mp.start()
+                elevenPaused = false
+                syncForegroundMediaState("playing", "Aaira Speaking", "Aaira ElevenLabs Female Voice")
+                dispatchElevenPlaybackState("playing", "")
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun stopNativeElevenLabsPlayerInternal(notifyStopped: Boolean = true): Boolean {
+        val hadPlayer = elevenMediaPlayer != null
+        elevenPaused = false
+        try {
+            elevenMediaPlayer?.apply {
+                try {
+                    if (isPlaying) stop()
+                } catch (_: Exception) {
+                }
+                release()
+            }
+        } catch (_: Exception) {
+        }
+        elevenMediaPlayer = null
+        if (notifyStopped && hadPlayer) {
+            syncForegroundMediaState("stopped", "Aaira Voice Ready", "Aaira voice idle")
+            dispatchElevenPlaybackState("stopped", "")
+        }
+        return hadPlayer
+    }
+
+    private fun syncForegroundMediaState(state: String, title: String, subtitle: String) {
+        try {
+            val svc = Intent(this, ZaraForegroundVoiceService::class.java).apply {
+                action = ZaraBridgeContract.ACTION_MEDIA_PLAYBACK_SYNC
+                putExtra(ZaraBridgeContract.EXTRA_MEDIA_STATE, state)
+                putExtra(ZaraBridgeContract.EXTRA_MEDIA_TITLE, title)
+                putExtra(ZaraBridgeContract.EXTRA_MEDIA_SUBTITLE, subtitle)
+            }
+            ContextCompat.startForegroundService(this, svc)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun dispatchElevenPlaybackState(state: String, detail: String) {
+        val payload = JSONObject().apply {
+            put("state", state)
+            put("detail", detail)
+        }
+        dispatchJsCallback("window.onZaraElevenLabsPlaybackState && window.onZaraElevenLabsPlaybackState($payload);")
+    }
+
     private fun dispatchJsCallback(script: String) {
         if (!::webView.isInitialized) return
         webView.post {
@@ -666,7 +857,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setCustomWakeWord(phrase: String): Boolean {
-            val clean = phrase.trim().lowercase(Locale.getDefault()).ifEmpty { "hey zara" }
+            val clean = phrase.trim().lowercase(Locale.getDefault()).ifEmpty { ZaraBridgeContract.DEFAULT_WAKE_PHRASE }
             ZaraBridgeContract.prefs(this@MainActivity)
                 .edit()
                 .putString(ZaraWakeWordService.KEY_WAKE_PHRASE, clean)
@@ -804,7 +995,7 @@ class MainActivity : AppCompatActivity() {
                 ?: return JSONObject().apply {
                     put("ok", false)
                     put("accessibilityRequired", true)
-                    put("error", "Accessibility Service is not enabled yet. Please turn on 'Zara AI Hands-Free Control' in Android Accessibility Settings.")
+                    put("error", "Accessibility Service is not enabled yet. Please turn on 'Zara AI Hands-Free Control' for Aaira AI in Android Accessibility Settings.")
                 }.toString()
             return acc.readScreenSnapshotJson()
         }
@@ -1011,8 +1202,8 @@ class MainActivity : AppCompatActivity() {
                         }
                     )
                     val info = BiometricPrompt.PromptInfo.Builder()
-                        .setTitle("Zara Owner Verification")
-                        .setSubtitle("Verify fingerprint or face to unlock protected Zara actions")
+                        .setTitle("Aaira AI Owner Verification")
+                        .setSubtitle("Verify fingerprint or face to unlock protected Aaira actions")
                         .setNegativeButtonText("Use PIN")
                         .build()
                     prompt.authenticate(info)
@@ -1127,12 +1318,105 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun stopNativeTts(): Boolean {
-            return try {
+            val stoppedEleven = stopNativeElevenLabsPlayerInternal(notifyStopped = false)
+            val stoppedTts = try {
                 nativeTts?.stop()
                 true
             } catch (_: Exception) {
                 false
             }
+            return stoppedEleven || stoppedTts
+        }
+
+        @JavascriptInterface
+        fun saveElevenLabsVoiceSettings(apiKey: String, voiceId: String): String {
+            return ElevenLabsKeystoreVault.saveSettings(this@MainActivity, apiKey, voiceId).toString()
+        }
+
+        @JavascriptInterface
+        fun clearElevenLabsVoiceSettings(): String {
+            return ElevenLabsKeystoreVault.clearSettings(this@MainActivity).toString()
+        }
+
+        @JavascriptInterface
+        fun getElevenLabsVoiceStatusJson(): String {
+            return ElevenLabsKeystoreVault.getStatusJson(this@MainActivity).toString()
+        }
+
+        @JavascriptInterface
+        fun startElevenLabsNativeSpeech(
+            requestId: String,
+            text: String,
+            emotionTag: String,
+            emotionalVoiceEnabled: Boolean,
+            stability: Double,
+            similarityBoost: Double,
+            style: Double,
+            speed: Double,
+            voiceIdOverride: String,
+            apiKeyOverride: String
+        ): Boolean {
+            activeElevenRequestId = requestId
+            elevenExecutor.execute {
+                val res = ElevenLabsKeystoreVault.synthesizeSpeechMp3(
+                    context = this@MainActivity,
+                    rawText = text,
+                    emotionTag = emotionTag,
+                    emotionalVoiceEnabled = emotionalVoiceEnabled,
+                    stability = stability,
+                    similarityBoost = similarityBoost,
+                    style = style,
+                    voiceIdOverride = voiceIdOverride,
+                    apiKeyOverride = apiKeyOverride
+                )
+
+                var playbackStarted = false
+                if (res.ok && res.audioBytes != null && requestId == activeElevenRequestId) {
+                    playbackStarted = playElevenLabsBytesOnAndroidAudio(
+                        requestId = requestId,
+                        mp3Bytes = res.audioBytes,
+                        speed = speed.toFloat(),
+                        labelText = text
+                    )
+                }
+
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", res.ok && playbackStarted)
+                    put("playbackStarted", playbackStarted)
+                    put("providerUsed", "elevenlabs")
+                    put("modelIdUsed", res.modelUsed)
+                    put("voiceIdUsed", res.voiceIdUsed)
+                    put("statusCode", res.statusCode)
+                    put("message", if (res.ok && playbackStarted) res.message else "")
+                    put(
+                        "error",
+                        when {
+                            !res.ok -> res.error
+                            !playbackStarted -> "ElevenLabs connected, but Android MediaPlayer could not start audio."
+                            else -> ""
+                        }
+                    )
+                }
+                dispatchJsCallback("window.onZaraElevenLabsNativeResult && window.onZaraElevenLabsNativeResult($json);")
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun pauseNativeElevenLabsAudio(): Boolean {
+            return pauseNativeElevenLabsPlayerInternal()
+        }
+
+        @JavascriptInterface
+        fun resumeNativeElevenLabsAudio(): Boolean {
+            return resumeNativeElevenLabsPlayerInternal()
+        }
+
+        @JavascriptInterface
+        fun stopNativeElevenLabsAudio(): Boolean {
+            activeElevenRequestId = ""
+            return stopNativeElevenLabsPlayerInternal(notifyStopped = true)
         }
 
         @JavascriptInterface
@@ -1273,6 +1557,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        activeElevenRequestId = ""
+        stopNativeElevenLabsPlayerInternal(notifyStopped = false)
+        try {
+            elevenExecutor.shutdownNow()
+        } catch (_: Exception) {
+        }
         try {
             unregisterReceiver(nativeEventReceiver)
         } catch (_: Exception) {

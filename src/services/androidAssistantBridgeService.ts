@@ -69,6 +69,24 @@ declare global {
       setAssistantLanguage?: (lang: string) => boolean;
       controlMedia?: (action: string) => boolean;
       syncMediaPlaybackNotification?: (state: string, title: string, subtitle: string) => boolean;
+      saveElevenLabsVoiceSettings?: (apiKey: string, voiceId: string) => string;
+      clearElevenLabsVoiceSettings?: () => string;
+      getElevenLabsVoiceStatusJson?: () => string;
+      startElevenLabsNativeSpeech?: (
+        requestId: string,
+        text: string,
+        emotionTag: string,
+        emotionalVoiceEnabled: boolean,
+        stability: number,
+        similarityBoost: number,
+        style: number,
+        speed: number,
+        voiceIdOverride: string,
+        apiKeyOverride: string
+      ) => boolean;
+      pauseNativeElevenLabsAudio?: () => boolean;
+      resumeNativeElevenLabsAudio?: () => boolean;
+      stopNativeElevenLabsAudio?: () => boolean;
     };
     onZaraIncomingNotification?: (payload: {
       type?: 'incoming_call' | 'message';
@@ -94,6 +112,21 @@ declare global {
     onZaraForegroundVoiceStateChange?: (running: boolean) => void;
     onZaraAndroidPermissionsResult?: (results: Record<string, boolean>) => void;
     onAssistantMediaControl?: (action: 'play' | 'pause' | 'resume' | 'stop') => void;
+    onZaraElevenLabsNativeResult?: (payload: {
+      requestId?: string;
+      ok?: boolean;
+      playbackStarted?: boolean;
+      providerUsed?: string;
+      modelIdUsed?: string;
+      voiceIdUsed?: string;
+      statusCode?: number;
+      message?: string;
+      error?: string;
+    }) => void;
+    onZaraElevenLabsPlaybackState?: (payload: {
+      state?: 'playing' | 'paused' | 'stopped' | 'error';
+      detail?: string;
+    }) => void;
   }
 }
 
@@ -113,7 +146,7 @@ if (typeof window !== 'undefined') {
     window.onZaraWakeWordDetected = (payload) => {
       window.dispatchEvent(
         new CustomEvent('zara-native-wake-word', {
-          detail: payload || { phrase: 'hey zara' },
+          detail: payload || { phrase: 'hey aaira' },
         })
       );
     };
@@ -151,6 +184,24 @@ if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('assistant-media-control', {
           detail: { action },
+        })
+      );
+    };
+  }
+  if (!window.onZaraElevenLabsNativeResult) {
+    window.onZaraElevenLabsNativeResult = (payload) => {
+      window.dispatchEvent(
+        new CustomEvent('zara-elevenlabs-native-result', {
+          detail: payload || {},
+        })
+      );
+    };
+  }
+  if (!window.onZaraElevenLabsPlaybackState) {
+    window.onZaraElevenLabsPlaybackState = (payload) => {
+      window.dispatchEvent(
+        new CustomEvent('zara-elevenlabs-playback-state', {
+          detail: payload || {},
         })
       );
     };
@@ -201,12 +252,12 @@ export function getNativeAndroidAutomationStatus(): NativeAndroidAutomationStatu
       notificationAccessGranted: false,
       foregroundVoiceRunning: false,
       wakeWordServiceRunning: false,
-      wakePhrase: 'hey zara',
+      wakePhrase: 'hey aaira',
       deviceModel: '',
     };
   }
   let wakeEnabled = false;
-  let wakePhrase = 'hey zara';
+  let wakePhrase = 'hey aaira';
   let accConnected = Boolean(window.ZaraAndroidBridge.isAccessibilityGranted?.());
   let notifGranted = Boolean(window.ZaraAndroidBridge.isNotificationAccessGranted?.());
   let fgRunning = Boolean(window.ZaraAndroidBridge.isForegroundVoiceRunning?.());
@@ -434,7 +485,7 @@ export function performAndroidAccessibilityAction(
   param?: string
 ): { ok: boolean; reason?: string } {
   if (typeof window === 'undefined' || !window.ZaraAndroidBridge) {
-    return { ok: false, reason: 'Requires Zara Native Android APK / AAB wrapper.' };
+    return { ok: false, reason: 'Requires Aaira Native Android APK / AAB wrapper.' };
   }
   if (!window.ZaraAndroidBridge.isAccessibilityGranted?.()) {
     return {
@@ -533,8 +584,8 @@ export async function syncForegroundVoiceNotification(enabled: boolean): Promise
   try {
     const reg = await navigator.serviceWorker.ready;
     if (enabled) {
-      await reg.showNotification('Zara Foreground Voice Assistant Active', {
-        body: 'Listening for your voice commands while open or on lock screen (where Android permits). Open Zara anytime to disable.',
+      await reg.showNotification('Aaira AI Voice Companion Active', {
+        body: 'Listening for your voice commands while open or on lock screen (where Android permits). Open Aaira anytime to disable.',
         icon: '/pwa-192x192.png',
         badge: '/pwa-192x192.png',
         tag: FOREGROUND_NOTIF_TAG,
@@ -629,12 +680,12 @@ export function openAndroidSystemPermissionScreen(screen: AndroidSystemPermissio
   if (screen === 'zara_app_info') {
     if (window.ZaraAndroidBridge?.openAppPermissionsSettings) {
       window.ZaraAndroidBridge.openAppPermissionsSettings();
-      return 'Opened Zara Native App Permissions screen.';
+      return 'Opened Aaira AI Native App Permissions screen.';
     }
     triggerAndroidIntentUri(
       'intent:#Intent;action=android.settings.APPLICATION_DETAILS_SETTINGS;data=package:com.zara.ai.assistant;category=android.intent.category.DEFAULT;end'
     );
-    return 'Opening Zara App Info (turn OFF "Pause app activity if unused" and check Permissions)...';
+    return 'Opening Aaira AI App Info (turn OFF "Pause app activity if unused" and check Permissions)...';
   }
 
   if (screen === 'security_settings') {
@@ -671,7 +722,7 @@ export function openAndroidSystemPermissionScreen(screen: AndroidSystemPermissio
 
   if (window.ZaraAndroidBridge?.openAppPermissionsSettings) {
     window.ZaraAndroidBridge.openAppPermissionsSettings();
-    return 'Opened Zara Android App Permissions.';
+    return 'Opened Aaira AI Android App Permissions.';
   }
   triggerAndroidIntentUri(
     'intent:#Intent;action=android.settings.APPLICATION_SETTINGS;category=android.intent.category.DEFAULT;end'
@@ -789,7 +840,7 @@ function findSavedContactMatch(text: string): { name: string; phone: string } | 
 function extractSpokenContactName(raw: string): string {
   const stripped = raw
     .replace(
-      /^(zara|hey\s*zara|sun\s*zara|suno\s*zara|please|plz|زارا|سنو\s*زارا|ज़ारा|सुनो\s*ज़ारा|प्लीज|ਜ਼ਾਰਾ|ਸੁਣੋ\s*ਜ਼ਾਰਾ)\s+/i,
+      /^(aaira|hey\s*aaira|sun\s*aaira|suno\s*aaira|آئرہ|سنو\s*آئرہ|आयरा|सुनो\s*आयरा|ਆਇਰਾ|ਸੁਣੋ\s*ਆਇਰਾ|zara|hey\s*zara|sun\s*zara|suno\s*zara|please|plz|زارا|سنو\s*زارا|ज़ारा|सुनो\s*ज़ारा|प्लीज|ਜ਼ਾਰਾ|ਸੁਣੋ\s*ਜ਼ਾਰਾ)\s+/i,
       ''
     )
     .trim();
@@ -832,7 +883,7 @@ function extractSpokenContactName(raw: string): string {
 function extractDictatedMessageContent(raw: string, recipientToken?: string): string {
   let working = raw
     .replace(
-      /^(zara|hey\s*zara|sun\s*zara|suno\s*zara|please|plz|زارا|سنو\s*زارا|ज़ारा|सुनो\s*ज़ारा|प्लीज|ਜ਼ਾਰਾ|ਸੁਣੋ\s*ਜ਼ਾਰਾ)\s+/i,
+      /^(aaira|hey\s*aaira|sun\s*aaira|suno\s*aaira|آئرہ|سنو\s*آئرہ|आयरा|सुनो\s*आयरा|ਆਇਰਾ|ਸੁਣੋ\s*ਆਇਰਾ|zara|hey\s*zara|sun\s*zara|suno\s*zara|please|plz|زارا|سنو\s*زارا|ज़ारा|सुनो\s*ज़ारा|प्लीज|ਜ਼ਾਰਾ|ਸੁਣੋ\s*ਜ਼ਾਰਾ)\s+/i,
       ''
     )
     .trim();
@@ -887,9 +938,9 @@ export function detectCallOrMessageWithConfirmation(
   ) {
     return null;
   }
-  // Do not confuse "live call with Zara" or romantic "call me baby / mujhe call karo" with external contact calling
+  // Do not confuse "live call with Aaira/Zara" or romantic "call me baby / mujhe call karo" with external contact calling
   if (
-    /(zara\s*(se|ko)\s*call|call\s*zara|زارا\s*کال|ज़ारा\s*से\s*कॉल|ਜ਼ਾਰਾ\s*ਕਾਲ)/i.test(lower) ||
+    /((aaira|zara)\s*(se|ko)\s*call|call\s*(aaira|zara)|آئرہ\s*کال|زارا\s*کال|आयरा\s*से\s*कॉल|ज़ारा\s*से\s*कॉल|ਆਇਰਾ\s*ਕਾਲ|ਜ਼ਾਰਾ\s*ਕਾਲ)/i.test(lower) ||
     /\b(call\s+me|text\s+me|message\s+me|mujhe\s+call|mujh\s*ko\s+call|mere\s+naal\s+gal|mujhse\s+baat)\b/i.test(
       lower
     ) ||

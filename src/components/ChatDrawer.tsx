@@ -117,7 +117,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
 
     const text =
       inputText.trim() ||
-      'زارا یہ تصویر دیکھو اور مجھے تفصیل سے بتاؤ اس میں کیا نظر آ رہا ہے!';
+      'آئرہ یہ تصویر دیکھو اور مجھے تفصیل سے بتاؤ اس میں کیا نظر آ رہا ہے!';
     const photoToSend = pendingPhotoDataUrl || undefined;
 
     setInputText('');
@@ -199,14 +199,14 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <h2 className="text-sm sm:text-base font-bold text-white font-cyber truncate">
-                  Zara · AI
+                  Aaira AI
                 </h2>
                 <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-pink-500/20 border border-pink-500/40 text-pink-300 font-semibold uppercase shrink-0">
                   {language === 'auto' ? 'Auto' : language}
                 </span>
               </div>
               <p className="text-[11px] text-pink-200/80 truncate">
-                Personal Assistant · Phone, Social, WhatsApp &amp; YouTube
+                AI Companion · Phone, Social, WhatsApp &amp; YouTube
               </p>
             </div>
           </div>
@@ -214,7 +214,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center p-2 rounded-full text-slate-300 hover:text-white bg-slate-800/60 hover:bg-slate-800 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center p-2 rounded-full text-slate-300 hover:text-white bg-slate-800/60 hover:bg-slate-800 cursor-pointer"
               aria-label="Close Chat"
             >
               <X className="w-4 h-4" />
@@ -364,7 +364,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
             </div>
           )}
           {isSending && (
-            <div className="text-xs text-pink-300 p-2">Zara is analyzing &amp; replying...</div>
+            <div className="text-xs text-pink-300 p-2">Aaira is thinking &amp; replying...</div>
           )}
           {micError && (
             <div className="px-3 py-2 rounded-xl bg-rose-950/80 border border-rose-500 text-xs text-rose-200">
@@ -474,7 +474,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
 
             <input
               type="text"
-              placeholder="Write message, send photo, or command Zara..."
+              placeholder="Write message, send photo, or command Aaira..."
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-slate-900/90 border border-purple-500/30 text-white text-xs focus:outline-none focus:border-pink-500"

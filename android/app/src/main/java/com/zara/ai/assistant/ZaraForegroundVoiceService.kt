@@ -32,8 +32,8 @@ class ZaraForegroundVoiceService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var mediaState: String = "stopped" // playing | paused | stopped
-    private var mediaTitle: String = "AI Assistant Voice"
-    private var mediaSubtitle: String = "Background audio ready"
+    private var mediaTitle: String = "Aaira AI Companion"
+    private var mediaSubtitle: String = "Background voice companion ready"
     private var pausedByTransientFocusLoss: Boolean = false
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -244,7 +244,7 @@ class ZaraForegroundVoiceService : Service() {
         try {
             if (wakeLock?.isHeld == true) return
             val pm = getSystemService(POWER_SERVICE) as? PowerManager
-            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AIAssistant::ForegroundAudioLock")?.apply {
+            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AairaAI::ForegroundAudioLock")?.apply {
                 setReferenceCounted(false)
                 acquire(6 * 60 * 60 * 1000L)
             }
@@ -268,10 +268,10 @@ class ZaraForegroundVoiceService : Service() {
             val manager = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "AI Assistant Voice & Audio",
+                "Aaira AI Voice & Audio",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps AI Assistant voice playback active when minimized or screen is locked."
+                description = "Keeps Aaira AI companion voice playback active when minimized or screen is locked."
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
@@ -309,15 +309,15 @@ class ZaraForegroundVoiceService : Service() {
         val stopMediaPending = buildServicePendingIntent(104, ZaraBridgeContract.ACTION_MEDIA_STOP)
 
         val displayTitle = when (mediaState) {
-            "playing" -> mediaTitle.ifBlank { "AI Assistant Speaking" }
-            "paused" -> "AI Assistant Paused"
-            else -> "AI Assistant Voice Ready"
+            "playing" -> mediaTitle.ifBlank { "Aaira Speaking" }
+            "paused" -> "Aaira Paused"
+            else -> "Aaira Voice Ready"
         }
 
         val displaySubtitle = when (mediaState) {
-            "playing" -> mediaSubtitle.ifBlank { "Playing female emotional voice in background" }
-            "paused" -> "Tap Resume to continue playback"
-            else -> "Tap Play or Stop background assistant"
+            "playing" -> mediaSubtitle.ifBlank { "Playing Aaira's expressive female voice in background" }
+            "paused" -> "Tap Resume to continue Aaira's reply"
+            else -> "Tap Play or Stop Aaira background voice"
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)

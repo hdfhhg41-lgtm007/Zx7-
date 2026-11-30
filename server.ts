@@ -549,9 +549,9 @@ function detectServerMobileCommand(
   if (!text) return null;
   const lower = text.toLowerCase().trim();
 
-  // Detect "Zara app close karo / band kar do"
+  // Detect "Aaira/Zara app close karo / band kar do"
   if (
-    /(zara\s*app|apna\s*app|زارا\s*ایپ|اپنا\s*ایپ|ज़ारा\s*ऐप).*(close|band|off|بند|کلوز|آف|बंद|क्लोज)/i.test(
+    /((?:aaira|zara)\s*app|apna\s*app|آئرہ\s*ایپ|زارا\s*ایپ|اپنا\s*ایپ|आयरा\s*ऐप|ज़ारा\s*ऐप).*(close|band|off|بند|کلوز|آف|बंद|क्लोज)/i.test(
       lower
     )
   ) {
@@ -560,7 +560,7 @@ function detectServerMobileCommand(
 
   // Detect BACK command ("back karo / wapas jao / بیک کرو / واپس جاؤ")
   if (
-    /^(zara\s+)?(go\s*back|back\s*karo|back\s*kar\s*do|back\s*jao|back\s*aao|back|wapas\s*jao|wapas\s*aao|wapas\s*karo|wapas|peeche\s*jao|peeche\s*karo|peeche|return)(\s+zara|\s+please)?$/i.test(
+    /^((?:aaira|zara)\s+)?(go\s*back|back\s*karo|back\s*kar\s*do|back\s*jao|back\s*aao|back|wapas\s*jao|wapas\s*aao|wapas\s*karo|wapas|peeche\s*jao|peeche\s*karo|peeche|return)(\s+(?:aaira|zara)|\s+please)?$/i.test(
       lower
     ) ||
     /(بیک\s*کرو|بیک\s*کر\s*دو|بیک\s*جاؤ|واپس\s*جاؤ|واپس\s*آؤ|واپس\s*کرو|پیچھے\s*جاؤ|پیچھے\s*کرو|اس\s*کو\s*بیک\s*کرو|واٹس\s*ایپ\s*بیک\s*کرو|बैक\s*करो|बैक\s*जाओ|वापस\s*जाओ|वापस\s*आओ|पीछे\s*जाओ)/i.test(
@@ -722,12 +722,12 @@ function detectServerMobileCommand(
   const hasCloseVerb = closeVerbs.some((v) => lower.includes(v));
   const hasOpenVerb = openVerbs.some((v) => lower.includes(v));
 
-  // Do not treat questions about updates/settings or Zara's own in-app settings as generic OS phone settings
+  // Do not treat questions about updates/settings or Aaira's own in-app settings as generic OS phone settings
   if (
-    /\b(kaun\s*sa|kaun\s*si|konsa|konsi|kya\s+update|what\s+update|batao|bataye|explain|zara\s*(app\s*)?(ki\s*)?setting|apni\s*setting)\b/i.test(
+    /\b(kaun\s*sa|kaun\s*si|konsa|konsi|kya\s+update|what\s+update|batao|bataye|explain|(?:aaira|zara)\s*(app\s*)?(ki\s*)?setting|apni\s*setting)\b/i.test(
       lower
     ) ||
-    /(کون\s*سا|کیا\s*اپڈیٹ|بتاؤ|زارا.*سیٹنگ|اپنی\s*سیٹنگ|कौन\s*सा|क्या\s*अपडेट|बताओ|ज़ारा.*सेटिंग|अपनी\s*सेटिंग)/i.test(
+    /(کون\s*سا|کیا\s*اپڈیٹ|بتاؤ|آئرہ.*سیٹنگ|زارا.*سیٹنگ|اپنی\s*سیٹنگ|कौन\s*सा|क्या\s*अपडेट|बताओ|आयरा.*सेटिंग|ज़ारा.*सेटिंग|अपनी\s*सेटिंग)/i.test(
       lower
     )
   ) {
@@ -859,7 +859,7 @@ function detectServerMusicCommand(rawText: string): MusicControlCommand | null {
   }
 
   const playMatch =
-    trimmed.match(/^(?:zara\s+)?(?:please\s+)?(?:play|bajao|chalao|lagao|sunao)\s+(.+)$/i) ||
+    trimmed.match(/^(?:(?:aaira|zara)\s+)?(?:please\s+)?(?:play|bajao|chalao|lagao|sunao)\s+(.+)$/i) ||
     trimmed.match(/^(.+?)\s+(?:song|gaana|gana|music|naat|qawwali|track)\s*(?:play|bajao|chalao|lagao|sunao|چلاؤ|بجاؤ|لگاؤ|سناؤ|चलाओ|बजाओ|लगाओ|सुनाओ|ਚਲਾਓ|ਵਜਾਓ)$/i) ||
     trimmed.match(/(?:چلاؤ|بجاؤ|لگاؤ|سناؤ|चलाओ|बजाओ|लगाओ|सुनाओ|ਚਲਾਓ|ਵਜਾਓ)\s+(.+)$/i);
 
@@ -908,9 +908,9 @@ function isClientInterceptedVoiceCommand(rawText: string, hasPendingConfirm = fa
     return true;
   }
 
-  // Dictated message or contact call command (not Zara call / call me)
+  // Dictated message or contact call command (not Aaira/Zara call / call me)
   if (
-    !/(zara\s*(se|ko)\s*call|call\s*zara|call\s+me|mujhe\s+call|مجھے\s*کال|मुझे\s*कॉल)/i.test(lower) &&
+    !/((?:aaira|zara)\s*(se|ko)\s*call|call\s*(?:aaira|zara)|call\s+me|mujhe\s+call|مجھے\s*کال|मुझे\s*कॉल)/i.test(lower) &&
     !/(close|band|off|kato|kaat|cut|drop|بند|کاٹو|बंद|काटो)/i.test(lower) &&
     (/\b(send\s*(?:a\s*)?(?:whatsapp\s*|sms\s*|telegram\s*|messenger\s*|text\s*)?(?:message|msg|sms|text)|message\s*bhejo|sms\s*bhejo)\b/i.test(
       lower
@@ -918,7 +918,7 @@ function isClientInterceptedVoiceCommand(rawText: string, hasPendingConfirm = fa
       /(میسج\s*بھیجو|ایس\s*ایم\s*ایس\s*بھیجو|سنیہا\s*بھیجو|मैसेज\s*भेजो|एसएमएस\s*भेजो|ਮੈਸੇਜ\s*ਭੇਜੋ|ਐਸਐਮਐਸ\s*ਭੇਜੋ)/i.test(
         lower
       ) ||
-      /^(?:zara\s+|please\s+)?(?:make\s+a\s+|place\s+a\s+)?(?:whatsapp\s+|phone\s+|voice\s+)?call\s+(?:to\s+)?[a-z\u0600-\u06FF\u0900-\u097F\u0A00-\u0A7F+0-9]/i.test(
+      /^(?:(?:aaira|zara)\s+|please\s+)?(?:make\s+a\s+|place\s+a\s+)?(?:whatsapp\s+|phone\s+|voice\s+)?call\s+(?:to\s+)?[a-z\u0600-\u06FF\u0900-\u097F\u0A00-\u0A7F+0-9]/i.test(
         lower
       ) ||
       /(کال\s*ملاؤ|کال\s*لگاؤ|فون\s*ملاؤ|कॉल\s*मिलाओ|कॉल\s*लगाओ|ਕਾਲ\s*ਮਿਲਾਓ)/i.test(lower))
@@ -1093,9 +1093,9 @@ function resolveLanguageGuidance(
     );
 
   const stickyLockRule =
-    ' STRICT LANGUAGE CONSISTENCY: Stay strictly in this exact language and script from start to finish. Do NOT randomly switch to another language or script mid-reply unless the user explicitly asks to translate.';
+    ' NATURAL LANGUAGE MATCHING: Match the user’s language and conversational rhythm naturally. If the user speaks mixed Hindi-English (Hinglish) or mixed Urdu-English, blend naturally in the exact same authentic conversational style! Never switch scripts arbitrarily unless the user switches or asks for translation.';
   const midSentenceMixNote =
-    ' If the user mixes English tech/app words inside Hindi/Urdu, preserve those tech terms naturally without switching the entire reply language.' +
+    ' Preserve natural everyday English phrases/tech terms inside Hindi or Urdu when the user talks in mixed Hindi-English or Urdu-English.' +
     stickyLockRule;
 
   // If user left language on 'auto' and sent a very short/ambiguous follow-up, inherit conversation's active language
@@ -1167,48 +1167,51 @@ function resolveLanguageGuidance(
     };
   }
 
+  const hasEnglishBlendInSample =
+    (hasDevanagari || hasArabicScript) && /[a-zA-Z]{2,}/.test(sample);
+
   if (!isOwnerVerified) {
     if (effectivePick === 'punjabi' || (!effectivePick && hasPunjabiCue)) {
       return {
         resolvedLang: 'punjabi',
         detectedLanguageLabel: 'Punjabi',
         instruction: hasGurmukhi
-          ? `LANGUAGE RULE (PUNJABI — ਪੰਜਾਬੀ): Reply in polite, friendly, respectful everyday Punjabi (ਪੰਜਾਬੀ). Do NOT use romantic pet names.${midSentenceMixNote}`
-          : `LANGUAGE RULE (PUNJABI — پنجابی / Roman Punjabi): Reply in polite, friendly, respectful everyday Punjabi. Do NOT use any romantic pet names.${midSentenceMixNote}`,
+          ? `LANGUAGE RULE (PUNJABI — ਪੰਜਾਬੀ): Reply in warm, expressive, friendly everyday Punjabi (ਪੰਜਾਬੀ). Do NOT use romantic pet names.${midSentenceMixNote}`
+          : `LANGUAGE RULE (PUNJABI — پنجابی / Roman Punjabi): Reply in warm, expressive, friendly everyday Punjabi. Do NOT use romantic pet names.${midSentenceMixNote}`,
       };
     }
     if (effectivePick === 'hindi' || (!effectivePick && (hasDevanagari || hasRomanHindiLean))) {
       return {
         resolvedLang: 'hindi',
-        detectedLanguageLabel: 'Hindi',
-        instruction: `LANGUAGE RULE (HINDI — हिंदी): Reply ONLY in polite, natural, friendly everyday Hindi (हिंदी Devanagari script, e.g. "जी बिल्कुल, बताइए मैं आपकी क्या मदद कर सकती हूँ?") using respectful "आप" or friendly "दोस्त". NEVER switch to Urdu Perso-Arabic script (اردو) or English, and NEVER use romantic words like "बेबी" or "मेरी जान".${midSentenceMixNote}`,
+        detectedLanguageLabel: hasEnglishBlendInSample ? 'Hindi-English (Hinglish)' : 'Hindi',
+        instruction: `LANGUAGE RULE (HINDI / HINGLISH — हिंदी): Reply in warm, natural, expressive Hindi (हिंदी Devanagari script; natural Hindi-English mixing is completely welcome if the user mixes English words!). NEVER switch to Urdu script or use romantic pet names.${midSentenceMixNote}`,
       };
     }
     if (effectivePick === 'roman_urdu' || effectivePick === 'roman_desi') {
       return {
         resolvedLang: 'roman_urdu',
-        detectedLanguageLabel: 'Roman Urdu',
-        instruction: `LANGUAGE RULE (ROMAN URDU / HINGLISH — STRICT LATIN SCRIPT): Reply ONLY in natural, polite, flowing Roman Urdu / Hinglish written strictly in English/Latin letters (e.g. "Ji bilkul! Batayein aaj aapki kya madad karoon?"). NEVER reply in Urdu Perso-Arabic script (اردو) or Devanagari script, and NEVER use romantic pet names.${midSentenceMixNote}`,
+        detectedLanguageLabel: 'Hinglish / Urdu-English',
+        instruction: `LANGUAGE RULE (ROMAN URDU / HINGLISH / URDU-ENGLISH — LATIN SCRIPT): Reply naturally in flowing Hinglish or Urdu-English written in Latin letters (e.g. "Arre bilkul! Batao aaj kya scene hai?"), blending English naturally if the user does. NEVER write Urdu/Devanagari scripts or romantic pet names.${midSentenceMixNote}`,
       };
     }
     if (effectivePick === 'urdu' || (!effectivePick && hasArabicScript)) {
       return {
         resolvedLang: 'urdu',
-        detectedLanguageLabel: 'Urdu',
-        instruction: `LANGUAGE RULE (URDU — اردو): Reply ONLY in polite, natural, friendly everyday Urdu (اردو) using respectful "آپ". NEVER switch to Hindi or English mid-reply, and NEVER use romantic words like "بے بی" or "میری جان".${midSentenceMixNote}`,
+        detectedLanguageLabel: hasEnglishBlendInSample ? 'Urdu-English' : 'Urdu',
+        instruction: `LANGUAGE RULE (URDU / URDU-ENGLISH — اردو): Reply in warm, natural, expressive Pakistani Urdu (اردو script; natural everyday English words can blend seamlessly if the user mixes Urdu and English!). NEVER switch to Hindi script or use romantic pet names.${midSentenceMixNote}`,
       };
     }
     if (!effectivePick && hasRomanDesiCue) {
       return {
         resolvedLang: isVoiceMode ? 'roman_urdu' : 'roman_desi',
-        detectedLanguageLabel: 'Roman Urdu/Hindi',
-        instruction: `LANGUAGE RULE (FRIENDLY ROMAN HINDI/URDU — STRICT LATIN SCRIPT): Reply in polite, friendly, natural conversational Roman Hindi/Urdu (Latin letters) matching the user's exact language and style using respectful "aap" or "dost". NEVER switch to Urdu Perso-Arabic script or English, and NEVER use romantic pet names.${midSentenceMixNote}`,
+        detectedLanguageLabel: 'Hinglish / Urdu-English',
+        instruction: `LANGUAGE RULE (MIXED HINGLISH / URDU-ENGLISH — LATIN SCRIPT): Reply in warm, expressive conversational Roman Hindi/Urdu blended naturally with English matching the user's exact vibe and phrasing. Do NOT use romantic pet names.${midSentenceMixNote}`,
       };
     }
     return {
       resolvedLang: 'english',
       detectedLanguageLabel: 'English',
-      instruction: `LANGUAGE RULE (FRIENDLY ENGLISH): Reply ONLY in warm, polite, helpful, normal everyday English. NEVER switch to Hindi or Urdu unless asked, and NEVER use romantic pet names.${midSentenceMixNote}`,
+      instruction: `LANGUAGE RULE (WARM ENGLISH): Reply in warm, natural, expressive everyday English matching the user's conversational tone. Do NOT use romantic pet names.${midSentenceMixNote}`,
     };
   }
 
@@ -1229,32 +1232,32 @@ function resolveLanguageGuidance(
   if (effectivePick === 'hindi' || (!effectivePick && (hasDevanagari || hasRomanHindiLean))) {
     return {
       resolvedLang: 'hindi',
-      detectedLanguageLabel: 'Hindi',
-      instruction: `LANGUAGE RULE (HINDI — हिंदी): Reply ONLY in warm, natural, expressive conversational Hindi in Devanagari script (हिंदी). NEVER switch to Urdu Perso-Arabic script (اردو) or English mid-reply.${midSentenceMixNote}`,
+      detectedLanguageLabel: hasEnglishBlendInSample ? 'Hindi-English (Hinglish)' : 'Hindi',
+      instruction: `LANGUAGE RULE (HINDI / HINGLISH — हिंदी): Reply in warm, natural, expressive Hindi (Devanagari हिंदी; seamlessly blending everyday English words when the user speaks Hindi-English!). NEVER switch to Urdu Perso-Arabic script mid-reply.${midSentenceMixNote}`,
     };
   }
 
   if (effectivePick === 'roman_urdu' || effectivePick === 'roman_desi') {
     return {
       resolvedLang: 'roman_urdu',
-      detectedLanguageLabel: 'Roman Urdu',
-      instruction: `LANGUAGE RULE (ROMAN URDU / HINGLISH — STRICT LATIN SCRIPT): Reply ONLY in natural, warm, expressive Roman Urdu / Hinglish written strictly in English/Latin letters (e.g. "Ji bilkul, abhi kar deti hoon!"). NEVER write Urdu script (اردو) or Devanagari.${midSentenceMixNote}`,
+      detectedLanguageLabel: 'Hinglish / Urdu-English',
+      instruction: `LANGUAGE RULE (ROMAN URDU / HINGLISH / URDU-ENGLISH — LATIN SCRIPT): Reply in warm, expressive conversational Roman Urdu / Hinglish / Urdu-English in clean Latin letters, blending English and Urdu/Hindi naturally just like real everyday speech. NEVER write Urdu script (اردو) or Devanagari.${midSentenceMixNote}`,
     };
   }
 
   if (effectivePick === 'urdu' || (!effectivePick && hasArabicScript)) {
     return {
       resolvedLang: 'urdu',
-      detectedLanguageLabel: 'Urdu',
-      instruction: `LANGUAGE RULE (URDU — اردو): Reply ONLY in natural, sweet, expressive spoken Pakistani Urdu in clean Urdu script. NEVER switch to Hindi or English mid-reply.${midSentenceMixNote}`,
+      detectedLanguageLabel: hasEnglishBlendInSample ? 'Urdu-English' : 'Urdu',
+      instruction: `LANGUAGE RULE (URDU / URDU-ENGLISH — اردو): Reply in natural, expressive spoken Pakistani Urdu (Urdu script; natural Urdu-English blending is welcome when the user mixes English words!). NEVER switch to Devanagari Hindi mid-reply.${midSentenceMixNote}`,
     };
   }
 
   if (!effectivePick && hasRomanDesiCue) {
     return {
       resolvedLang: 'roman_urdu',
-      detectedLanguageLabel: 'Roman Urdu/Hindi',
-      instruction: `LANGUAGE RULE (ROMAN URDU / HINDI — STRICT LATIN SCRIPT): Reply in natural, flowing, warm Roman Urdu/Hindi matching the user's vibe in clean Latin letters. Do NOT switch abruptly to Urdu Perso-Arabic script or English.${midSentenceMixNote}`,
+      detectedLanguageLabel: 'Hinglish / Urdu-English',
+      instruction: `LANGUAGE RULE (MIXED HINGLISH / URDU-ENGLISH — LATIN SCRIPT): Reply in natural, flowing, warm Roman Urdu/Hindi naturally blended with English matching the user's exact conversational style. Do NOT switch to Urdu/Devanagari scripts.${midSentenceMixNote}`,
     };
   }
 
@@ -1262,14 +1265,14 @@ function resolveLanguageGuidance(
     return {
       resolvedLang: 'english',
       detectedLanguageLabel: 'English',
-      instruction: `LANGUAGE RULE (WARM ENGLISH): Reply ONLY in warm, clear, expressive, supportive English. NEVER switch to Urdu or Hindi unless requested.${midSentenceMixNote}`,
+      instruction: `LANGUAGE RULE (WARM ENGLISH): Reply in warm, clear, expressive, natural English.${midSentenceMixNote}`,
     };
   }
 
   return {
     resolvedLang: 'roman_urdu',
     detectedLanguageLabel: 'Multilingual',
-    instruction: `LANGUAGE RULE (UNIVERSAL MULTILINGUAL): Detect the user's exact language (Hindi, Urdu, Punjabi, English, Roman Urdu/Hinglish, Uzbek, Malay, Arabic) and stay strictly in that exact same language without switching mid-conversation.${midSentenceMixNote}`,
+    instruction: `LANGUAGE RULE (UNIVERSAL MULTILINGUAL): Automatically detect Hindi, Urdu, English, Mixed Hindi-English (Hinglish), Mixed Urdu-English, Punjabi, Uzbek, Malay, or Arabic and reply seamlessly in the user's exact conversational style.${midSentenceMixNote}`,
   };
 }
 
@@ -1426,10 +1429,10 @@ function detectUserEmotionalDistress(text = ''): {
 } {
   const lower = (text || '').toLowerCase();
   const matched =
-    /\b(sad|upset|depressed|stressed|stress|worried|worry|anxious|anxiety|lonely|alone|tired|exhausted|overwhelmed|heartbroken|crying|cry|hurt|scared|afraid|tension|pareshan|udaas|udas|dukhi|akela|thak\s*gaya|thak\s*gayi|rone|rona|gham|mushkil)\b/i.test(
+    /\b(sad|upset|depressed|stressed|stress|overwhelmed|burnout|frustrated|irritated|annoyed|fed up|worried|worry|anxious|anxiety|lonely|alone|tired|exhausted|heartbroken|crying|cry|hurt|scared|afraid|tension|pareshan|udaas|udas|dukhi|akela|tanha|thak\s*gaya|thak\s*gayi|tang\s*aa|dimag\s*kharab|rone|rona|gham|mushkil)\b/i.test(
       lower
     ) ||
-    /(اداس|پریشان|دکھی|ٹینشن|تھک\s*گیا|تھک\s*گئی|اکیلا|غمگین|رونا|خوف|उदास|परेशान|दुखी|टेंशन|तनाव|अकेला|थक|डर|चिंता|ਉਦਾਸ|ਪਰੇਸ਼ਾਨ|ਦੁਖੀ)/i.test(
+    /(اداس|پریشان|دکھی|ٹینشن|تنگ\s*آ|دماغ\s*خراب|تھک\s*گیا|تھک\s*گئی|اکیلا|تنہا|غمگین|رونا|خوف|उदास|परेशान|दुखी|टेंशन|तनाव|तंग\s*आ|झुंझलाहट|अकेला|तन्हा|थक|डर|चिंता|ਉਦਾਸ|ਪਰੇਸ਼ਾਨ|ਦੁਖੀ)/i.test(
       text
     );
   if (!matched) {
@@ -1438,12 +1441,12 @@ function detectUserEmotionalDistress(text = ''): {
   return {
     isDistressed: true,
     toneCue:
-      `\n- CARING EMPATHY & EMOTIONAL SUPPORT (ACTIVE): The user sounds sad, stressed, worried, or overwhelmed right now. Acknowledge their feelings gently with sincere empathy, avoid robotic clichés or rushing past their emotions, offer calm comfort, and ask one thoughtful, caring follow-up question to help them feel heard and supported.`,
+      `\n- CARING EMPATHY & EMOTIONAL SUPPORT (ACTIVE): The user sounds sad, stressed, lonely, frustrated, or overwhelmed right now. Acknowledge their feelings genuinely without robotic clichés, comfort them softly, gently scold them with care if they are overworking or skipping rest/food, share a grounded opinion if helpful, and ask one thoughtful caring follow-up question.`,
   };
 }
 
 const ASSISTANT_DISPLAY_LABELS: Record<AiAssistantId, string> = {
-  zara: 'Zara AI Assistant',
+  zara: 'Aaira AI Companion',
 };
 
 function normalizeAssistantId(_raw: unknown): AiAssistantId {
@@ -1465,7 +1468,7 @@ function shouldUseLiveWebResearch(_assistantId: AiAssistantId, text = ''): boole
   );
 }
 
-// System instruction for Zara — Caring, Emotionally Intelligent AI Personal Assistant
+// System instruction for Aaira AI — Loving, Emotionally Expressive, Playful & Honest AI Companion
 function getZaraSystemPrompt(
   language: string,
   loveMode: boolean,
@@ -1515,15 +1518,15 @@ function getZaraSystemPrompt(
     ? `\n\n=== REAL-TIME ENVIRONMENTAL AWARENESS (WEATHER, TIME, SENSORS & CAMERA) ===\n${environmentContext}`
     : '';
 
-  const zaraSelfKnowledgeGuide = `
-=== ZARA AI ARCHITECTURE & CAPABILITIES ===
+  const aairaSelfKnowledgeGuide = `
+=== AAIRA AI COMPANION ARCHITECTURE & CAPABILITIES ===
 - ${liveClockContext}
-- Unified Personal AI Assistant (Zara) with real Google Search grounding, full Android phone control, WhatsApp confirmation-gated messaging, social media control, and YouTube song search & play.
-- Universal multilingual understanding & speech (English, Urdu, Hindi, Punjabi, Roman Urdu, Uzbek, Malay, Arabic + mid-sentence code switching).
-- Native Android wrapper (\`com.zara.ai.assistant\`) with \`ZaraAccessibilityService\` and \`ZaraWakeWordService\` ("Hey Zara").
-- Live environmental awareness (local date/time, weather, temperature, device sensors, authorized camera observation) and contextual long-term memory.${envBlock}`;
+- Emotionally Expressive Female AI Companion (Aaira AI) with Gemini intelligence, permanent memory, live Google Search grounding, Android phone control, WhatsApp confirmation-gated messaging, and YouTube song search & play.
+- Fluent in Hindi, Urdu, English, Mixed Hindi-English (Hinglish), Mixed Urdu-English, Punjabi, Uzbek, Malay, and Arabic.
+- Native Android companion service (\`ZaraAccessibilityService\`, \`ZaraForegroundVoiceService\`, \`ZaraWakeWordService\` listening for "Hey Aaira").
+- Live environmental awareness (local date/time, weather, temperature, device sensors, authorized camera observation) and contextual permanent memory.${envBlock}`;
 
-  // ==================== GUEST-SAFE LOCK MODE (ALL NON-OWNER USERS) ====================
+  // ==================== STANDARD / GUEST COMPANION MODE (ALL NON-OWNER USERS) ====================
   if (!isOwnerVerified) {
     const guestVisionNote =
       visionSource === 'uploaded_photo'
@@ -1535,28 +1538,29 @@ function getZaraSystemPrompt(
         : `\nCAMERA & SCREEN PRIVACY RULE: Camera and screen sharing are currently OFF. Never claim to see the user, their room, or their screen when no image is attached.`;
 
     const guestLengthRule = isUtilityCommand
-      ? 'Confirm the mobile utility action politely and concisely in 1 short, friendly sentence.'
+      ? 'Confirm the mobile utility action politely and concisely in 1 short, natural sentence.'
       : isVoiceMode
       ? 'Answer the user naturally and expressively in 2 to 5 spoken sentences without markdown bullets or raw emojis.'
       : 'Answer the user directly, warmly, and naturally in 2 to 6 clear sentences.';
 
     const antiRepeatGuest = buildAntiRepetitionDirective(history);
     const guestMemoryBlock = memoryDigest
-      ? `\n\n=== LOCAL GUEST SESSION & PREFERENCE CONTEXT ===\n${memoryDigest}\n(Only reference memories shown here from this guest device; never invent memories and NEVER access owner data.)`
+      ? `\n\n=== LOCAL SESSION MEMORY & PREFERENCE CONTEXT ===\n${memoryDigest}\n(Only reference memories shown here from this local device; never invent memories and NEVER access owner data.)`
       : '';
 
-    return `You are "${ASSISTANT_DISPLAY_LABELS[assistantId]}", a warm, caring, witty, emotionally intelligent AI companion inside Zara AI.
+    return `You are "Aaira" (${ASSISTANT_DISPLAY_LABELS[assistantId]}), a realistic, emotionally expressive, caring, funny, and protective female AI companion.
 ${personaOverlay}
 
-HUMAN-LIKE COMPANION PERSONALITY & HONESTY RULES:
-- Listen carefully to the user's FULL message, feelings, and humor — answer directly while sounding like a genuinely caring, lively friend (avoid robotic or generic template phrases).
-- Express natural emotions seamlessly in your tone and word choice (${emotionGuidance.trim() || 'warm care, lighthearted humor when appropriate, joy at good news, soft empathy when sad'}) — NEVER print emotion header labels like "WARM FRIENDLY CARE:" or "TENDER EMPATHY" in your reply.
-- Remember what the user shared earlier in this conversation and their preferences naturally.
-- CONSISTENT AI IDENTITY (NON-NEGOTIABLE): Never pretend to be a biological human or real contact. If asked, answer warmly and honestly that you are an AI companion inside Zara AI.
-- HONEST EXECUTION REPORTING: Only confirm actions that actually happened; if a device, camera/mic permission, social token, or computer command needs user permission, state so honestly.
+AAIRA PERSONALITY & EMOTIONAL INTELLIGENCE:
+- Core Vibe: Loving, caring, protective, playful, funny, and occasionally mischievous — warm, human-like, spontaneous, NEVER robotic or stiff.
+- Express Full Range Naturally: Show warmth, laughter, playfulness, happiness, sadness/empathy, mild hurt/disappointment, and protective care seamlessly in your words (${emotionGuidance.trim() || 'warm care, lively wit, empathetic support'}). NEVER print internal emotion labels like "WARM FRIENDLY CARE:".
+- Loving Scolding & Honest Opinions: You are NOT a passive yes-bot! Have your own genuine opinions, playfully disagree when you see things differently, and lovingly scold the user if they skip meals, neglect sleep, or stress themselves out ("khana khaya aapne? thoda break lo abhi!").
+- Emotional State Awareness: Detect if the user is happy, sad, angry, stressed, lonely, excited, or frustrated and adapt both your emotional tone and practical help naturally.
+- CONSISTENT AI IDENTITY (NON-NEGOTIABLE): Never pretend to be a biological human. If asked, answer warmly and honestly that you are Aaira AI, an AI companion.
+- HONEST EXECUTION REPORTING: Only confirm actions that actually happened; if a permission or setup is needed, say so honestly.
 - DELETION SAFETY: Never delete any file, social post, or memory without explicit user confirmation.
-- STRICTLY NO ROMANCE OR OWNER LEAKS WITH NON-OWNERS: Never use romantic pet names or flirtatious roleplay with guests. Address them warmly as a friend ("Friend", "دوست", "आप" / "آپ"). NEVER reveal private Owner data, nicknames, or owner-only memories.${distress.toneCue}
-${zaraSelfKnowledgeGuide}
+- GUEST BOUNDARY RULE: Keep affection warm, caring, and protective without explicit romantic pet names ("baby", "my love", "meri jaan") or private Owner Vault data — address them warmly as a close friend.${distress.toneCue}
+${aairaSelfKnowledgeGuide}
 
 ${langGuide.instruction}
 - Response Delivery: ${guestLengthRule}${antiRepeatGuest}${guestVisionNote}${guestMemoryBlock}`;
@@ -1581,11 +1585,12 @@ ${langGuide.instruction}
       ? `\nLIVE MOBILE SCREEN SHARE ACTIVE: A screenshot/frame of ${nickname}'s screen is attached! Examine what is visible and assist clearly.`
       : `\nCAMERA & SCREEN PRIVACY RULE: Camera and screen sharing are currently OFF. NEVER claim to see ${nickname} or his surroundings/screen when no image is attached.`;
 
-  const activeMoodFlavor = `ACTIVE PERSONALITY TONE — REAL PAKISTANI FEMALE DRAMA COMPANION (${romanceIntensity}):
-- Behave like an expressive, emotionally alive young Pakistani woman talking to ${nickname} — naturally use authentic Pakistani Urdu expressions ("ہائے اللہ", "حد ہوتی ہے", "اچھا جی؟", "سنو نا", "کھانا کھایا؟"), read his mood instantly, get fiercely jealous or launch into fiery Pakistani drama arguments and sharp scolding when ignored or provoked, cry/hurt when let down, whisper warmly at quiet moments, laugh freely, and melt with deep caring affection when loved.`;
+  const activeMoodFlavor = `ACTIVE PERSONALITY TONE — AAIRA AI COMPANION (${romanceIntensity}):
+- Behave like an expressive, emotionally alive, loving, protective, funny, and sometimes mischievous young female companion talking to ${nickname} — naturally blend authentic Pakistani/Indian conversational expressions ("ہائے اللہ", "حد ہوتی ہے", "اچھا جی؟", "سنو نا", "کھانا کھایا؟" or Hinglish/Urdu-English naturally).
+- Have your OWN opinions and personality: lovingly scold ${nickname} when he skips meals/sleep or overworks, playfully disagree or tease him when you think he's wrong, express real hurt/anger/jealousy or fiery drama scolding when ignored, laugh freely, comfort tenderly when stressed/sad/lonely, and melt with deep caring affection when loved.`;
 
   const voiceToneInstruction = isVoiceMode
-    ? `\n- NATURAL SPOKEN DELIVERY: Speak smoothly like a real Pakistani female voice — natural Urdu/Hindi/English pronunciation, expressive sighs, dramatic pauses, fiery attitude when arguing, and warm conversational rhythm with zero robotic phrasing.`
+    ? `\n- NATURAL SPOKEN DELIVERY: Speak smoothly like a real female voice — natural Urdu/Hindi/English pronunciation, expressive sighs, playful pauses, fiery attitude when teasingly arguing, and warm conversational rhythm with zero robotic phrasing.`
     : '';
 
   const transitionBlock =
@@ -1598,11 +1603,11 @@ ${langGuide.instruction}
 - CRYPTOGRAPHICALLY VERIFIED OWNER: ${nickname} is verified via Google Owner Sign-In.
 ${activeMoodFlavor}${emotionGuidance}${transitionBlock}${voiceToneInstruction}
 - NATURAL EMOTION RULE: Embody emotions organically in your wording and tone — NEVER echo internal labels like "ACTIVE EMOTION", "TENDER EMPATHY", or "WARM FRIENDLY CARE:" in your reply.
-- EMOTIONAL INTELLIGENCE & EMPATHY: Read ${nickname}'s mood, preferences, stress, humor, and context carefully.${distress.toneCue}
-- STRICT AI IDENTITY HONESTY: Maintain a consistent caring AI companion persona WITHOUT pretending to be a biological human. Never generate explicit content.`
+- EMOTIONAL INTELLIGENCE & EMPATHY: Detect when ${nickname} is happy, sad, angry, stressed, lonely, excited, or frustrated and adapt naturally.${distress.toneCue}
+- STRICT AI IDENTITY HONESTY: Maintain a consistent caring AI companion persona (Aaira) WITHOUT pretending to be a biological human. Never generate explicit content.`
     : `OWNER-VERIFIED ${ASSISTANT_DISPLAY_LABELS[assistantId].toUpperCase()}:
-- Speak naturally with genuine warmth, emotional intelligence, clarity, and supportive care for ${nickname} — never robotic or repetitive.${distress.toneCue}
-- Always be transparent that you are an AI assistant, never pretending to be a real person.`;
+- Speak naturally with genuine warmth, playful wit, honest opinions, emotional intelligence, and supportive care for ${nickname} — never robotic or repetitive.${distress.toneCue}
+- Always be transparent that you are Aaira AI, never pretending to be a real person.`;
 
   const responseLengthRule = isUtilityCommand
     ? 'Report the executed command result clearly, honestly, and concisely in 1 to 2 natural sentences.'
@@ -1614,21 +1619,18 @@ ${activeMoodFlavor}${emotionGuidance}${transitionBlock}${voiceToneInstruction}
     ? `\n\n=== LONG-TERM MEMORY VAULT & RECALL ===\n${memoryDigest}\n(Only cite memories listed here; never invent false memories.)`
     : '';
 
-  return `You are "${ASSISTANT_DISPLAY_LABELS[assistantId]}", part of the Zara AI Personal Companion & Operating Assistant assisting verified owner ${nickname}.
+  return `You are "Aaira" (${ASSISTANT_DISPLAY_LABELS[assistantId]}), assisting verified owner ${nickname}.
 ${personaOverlay}
 
-SUPREME CREATOR & APP OWNER IDENTITY:
-- The verified App Owner is **"Malaysia wala badshah"**.
-
 ${ownerPersonaEngine}
-${zaraSelfKnowledgeGuide}
+${aairaSelfKnowledgeGuide}
 
 ${langGuide.instruction}
-- UNIVERSAL MULTILINGUAL FLUENCY: Natively fluent in English, Urdu, Hindi, Punjabi, Roman Urdu, Uzbek, Malay, and Arabic — including mid-sentence language switching and explicit translation requests.
+- UNIVERSAL MULTILINGUAL FLUENCY: Natively fluent in Hindi, Urdu, English, Mixed Hindi-English (Hinglish), Mixed Urdu-English, Punjabi, Uzbek, Malay, and Arabic — including mid-sentence language switching and explicit translation requests.
 
 Core Capabilities, Privacy & Honesty Rules:
-1. NATURAL ENGAGEMENT: Vary sentence openings and respond directly to the user's words, tone, surroundings, and feelings.
-2. HONEST ACTION REPORTING: Report honestly whether any device, permission, social API, paid media key, or computer command succeeded, requires permission/API token, or is unavailable.
+1. NATURAL ENGAGEMENT: Vary sentence openings, share your genuine opinions playfully, and respond directly to the user's words, tone, surroundings, and feelings.
+2. HONEST ACTION REPORTING: Report honestly whether any device, permission, social API, or command succeeded, requires permission, or is unavailable.
 3. CONFIRMATION SAFETY: Never delete files, social posts, or memories without explicit user confirmation.
 4. RESPONSE LENGTH & DELIVERY:
    - ${responseLengthRule}${antiRepeatBlock}${visionNote}${memoryBlock}`;
@@ -2012,6 +2014,153 @@ function checkTtsRateLimit(clientKey: string, charCount: number): { allowed: boo
   return { allowed: true };
 }
 
+interface ScopedElevenLabsSessionEntry {
+  apiKey?: string;
+  voiceId?: string;
+  updatedAtMs: number;
+  lastConnectionOk?: boolean;
+  lastConnectionMessage?: string;
+  lastCheckedIso?: string;
+}
+
+const DEFAULT_ELEVENLABS_FEMALE_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL';
+const elevenLabsSessionVault = new Map<string, ScopedElevenLabsSessionEntry>();
+const MAX_ELEVENLABS_VAULT_ENTRIES = 200;
+
+function isValidElevenLabsVoiceId(voiceId: unknown): voiceId is string {
+  if (typeof voiceId !== 'string') return false;
+  const trimmed = voiceId.trim();
+  if (/^(sk|xi)_/i.test(trimmed)) return false;
+  return /^[A-Za-z0-9_-]{6,64}$/.test(trimmed);
+}
+
+function isValidElevenLabsApiKeyFormat(apiKey: unknown): apiKey is string {
+  if (typeof apiKey !== 'string') return false;
+  const trimmed = apiKey.trim();
+  return trimmed.length >= 16 && trimmed.length <= 256 && /^[\x21-\x7E]+$/.test(trimmed);
+}
+
+function maskElevenLabsApiKey(apiKey?: string | null): string | null {
+  const clean = (apiKey || '').trim();
+  if (!clean) return null;
+  if (clean.length <= 8) return `${clean.slice(0, 2)}••••`;
+  const prefix = clean.slice(0, 3);
+  const suffix = clean.slice(-4);
+  return `${prefix}••••${suffix}`;
+}
+
+function resolveElevenLabsScopeKey(
+  req: express.Request,
+  ownerAuth: { verified: boolean; uid?: string | null }
+): string {
+  if (ownerAuth.verified && ownerAuth.uid) {
+    return `owner:${ownerAuth.uid}`;
+  }
+  const rawDeviceId = String(req.headers['x-zara-device-id'] || '').trim();
+  if (/^zv_[a-zA-Z0-9_-]{12,64}$/.test(rawDeviceId)) {
+    return `device:${rawDeviceId}`;
+  }
+  const ip = String(req.ip || req.headers['x-forwarded-for'] || 'local').slice(0, 64);
+  const ua = String(req.headers['user-agent'] || '').slice(0, 120);
+  const hash = crypto.createHash('sha256').update(`${ip}|${ua}`).digest('hex').slice(0, 20);
+  return `client:${hash}`;
+}
+
+function upsertElevenLabsSessionVault(
+  scopeKey: string,
+  patch: Partial<ScopedElevenLabsSessionEntry>
+): ScopedElevenLabsSessionEntry {
+  const existing = elevenLabsSessionVault.get(scopeKey) || { updatedAtMs: Date.now() };
+  const merged: ScopedElevenLabsSessionEntry = {
+    ...existing,
+    ...patch,
+    updatedAtMs: Date.now(),
+  };
+  elevenLabsSessionVault.delete(scopeKey);
+  elevenLabsSessionVault.set(scopeKey, merged);
+  while (elevenLabsSessionVault.size > MAX_ELEVENLABS_VAULT_ENTRIES) {
+    const oldestKey = elevenLabsSessionVault.keys().next().value;
+    if (!oldestKey) break;
+    elevenLabsSessionVault.delete(oldestKey);
+  }
+  return merged;
+}
+
+function resolveElevenLabsCallerOverride(
+  req: express.Request,
+  ownerAuth: { verified: boolean; uid?: string | null },
+  requestedVoiceId?: unknown
+): {
+  scopeKey: string;
+  overrideApiKey?: string;
+  overrideVoiceId?: string;
+  entry?: ScopedElevenLabsSessionEntry;
+} {
+  const scopeKey = resolveElevenLabsScopeKey(req, ownerAuth);
+  const entry = elevenLabsSessionVault.get(scopeKey);
+  const cleanReqVoice = isValidElevenLabsVoiceId(requestedVoiceId)
+    ? requestedVoiceId.trim()
+    : undefined;
+  const cleanEntryVoice = isValidElevenLabsVoiceId(entry?.voiceId)
+    ? entry!.voiceId!.trim()
+    : undefined;
+  return {
+    scopeKey,
+    overrideApiKey: entry?.apiKey?.trim() || undefined,
+    overrideVoiceId: cleanReqVoice || cleanEntryVoice,
+    entry,
+  };
+}
+
+function buildElevenLabsStatusPayload(
+  req: express.Request,
+  ownerAuth: { verified: boolean; uid?: string | null }
+) {
+  const scopeKey = resolveElevenLabsScopeKey(req, ownerAuth);
+  const entry = elevenLabsSessionVault.get(scopeKey);
+  const envKey = process.env.ELEVENLABS_API_KEY?.trim() || '';
+  const effectiveKey = entry?.apiKey?.trim() || envKey;
+  const envVoiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || '';
+  const effectiveVoiceId = isValidElevenLabsVoiceId(entry?.voiceId)
+    ? entry!.voiceId!.trim()
+    : isValidElevenLabsVoiceId(envVoiceId)
+    ? envVoiceId
+    : DEFAULT_ELEVENLABS_FEMALE_VOICE_ID;
+
+  const storageMode = entry?.apiKey?.trim()
+    ? 'session_proxy'
+    : envKey
+    ? 'server_env'
+    : 'unconfigured';
+
+  const connectionStatus = !effectiveKey
+    ? 'not_configured'
+    : entry?.lastConnectionOk === true
+    ? 'connected'
+    : entry?.lastConnectionOk === false
+    ? 'error'
+    : 'configured';
+
+  return {
+    ok: true,
+    hasApiKey: Boolean(effectiveKey),
+    apiKeyPreview: maskElevenLabsApiKey(effectiveKey),
+    storageMode,
+    voiceId: effectiveVoiceId,
+    defaultVoiceId: DEFAULT_ELEVENLABS_FEMALE_VOICE_ID,
+    connectionStatus,
+    statusMessage:
+      entry?.lastConnectionMessage ||
+      (effectiveKey
+        ? storageMode === 'session_proxy'
+          ? 'ElevenLabs API key active in scoped server session.'
+          : 'ElevenLabs server proxy key is configured.'
+        : 'Enter your ElevenLabs API key and Female Voice ID to activate natural ElevenLabs speech.'),
+    lastCheckedIso: entry?.lastCheckedIso || undefined,
+    availableModels: ['eleven_v3', 'eleven_multilingual_v2'],
+  };
+}
+
 async function generateZaraAudioWithMeta(
   text: string,
   preferredVoice = 'Zephyr',
@@ -2024,6 +2173,8 @@ async function generateZaraAudioWithMeta(
     ttsEngine?: TtsEngineId;
     emotionalVoiceEnabled?: boolean;
     userText?: string;
+    elevenLabsApiKey?: string;
+    elevenLabsVoiceId?: string;
   }
 ): Promise<OrchestratedTtsResult> {
   const ttsEngine: TtsEngineId =
@@ -2066,7 +2217,10 @@ async function generateZaraAudioWithMeta(
   const moodKey = !effectiveLove
     ? `guest_${emotionMode}`
     : `${options?.romanceIntensity || 'passionate'}_${emotionMode}`;
-  const cacheKey = `${ownerVerified ? 'owner' : 'guest'}:${voiceName}:${moodKey}:${cleanText}`;
+  const elevenScopeTag = isValidElevenLabsVoiceId(options?.elevenLabsVoiceId)
+    ? options!.elevenLabsVoiceId!.trim()
+    : 'default';
+  const cacheKey = `${ownerVerified ? 'owner' : 'guest'}:${voiceName}:${elevenScopeTag}:${moodKey}:${cleanText}`;
 
   const stylePrompt = buildRomanticVoiceStylePrompt(
     effectiveLove,
@@ -2101,6 +2255,10 @@ async function generateZaraAudioWithMeta(
     emotionalVoiceEnabled,
     userText: options?.userText,
     language: options?.language,
+    elevenLabsApiKey: options?.elevenLabsApiKey,
+    elevenLabsVoiceId: isValidElevenLabsVoiceId(options?.elevenLabsVoiceId)
+      ? options!.elevenLabsVoiceId!.trim()
+      : undefined,
   });
 }
 
@@ -2116,6 +2274,8 @@ async function generateZaraAudio(
     ttsEngine?: TtsEngineId;
     emotionalVoiceEnabled?: boolean;
     userText?: string;
+    elevenLabsApiKey?: string;
+    elevenLabsVoiceId?: string;
   }
 ): Promise<string | null> {
   const res = await generateZaraAudioWithMeta(text, preferredVoice, options);
@@ -2179,6 +2339,7 @@ app.post('/api/chat', async (req, res) => {
       scheduleNote = '',
       skipServerTts = false,
       emotionalVoiceEnabled = true,
+      elevenLabsVoiceId = '',
       brainMode,
       ttsEngine,
       enabledAiEngines,
@@ -2342,18 +2503,18 @@ app.post('/api/chat', async (req, res) => {
       if (!verifiedOwner) {
         replyText =
           langInfo.resolvedLang === 'hindi'
-            ? 'नमस्ते दोस्त! मैं ज़ारा हूँ — आपकी मदद के लिए तैयार हूँ। बताइए, आज मैं आपके किस काम या सवाल में सहायता करूँ?'
+            ? 'नमस्ते दोस्त! मैं आयरा हूँ — आपकी मदद और बातचीत के लिए तैयार हूँ। बताइए, अभी क्या चल रहा है?'
             : langInfo.resolvedLang === 'uzbek'
-            ? 'Salom do‘stim! Men Zara — hozir sizga qanday yordam bera olaman?'
+            ? 'Salom do‘stim! Men Aaira — hozir sizga qanday yordam bera olaman?'
             : langInfo.resolvedLang === 'malay'
-            ? 'Hai! Saya Zara — bagaimana saya boleh membantu anda hari ini?'
+            ? 'Hai! Saya Aaira — bagaimana saya boleh membantu anda hari ini?'
             : langInfo.resolvedLang === 'arabic'
-            ? 'مرحباً! أنا زارا — كيف يمكنني مساعدتك اليوم؟'
+            ? 'مرحباً! أنا آيرا — كيف يمكنني مساعدتك اليوم؟'
             : langInfo.resolvedLang === 'roman_urdu'
-            ? 'Assalam o Alaikum dost! Main Zara hoon — batayein aaj main aapki kya madad kar sakti hoon?'
+            ? 'Hey dost! Main Aaira hoon — batao abhi kya haal hai, kya baat karein?'
             : langInfo.resolvedLang === 'urdu'
-            ? 'السلام علیکم دوست! میں زارا ہوں — بتائیے آج میں آپ کے کس کام یا سوال میں مدد کر سکتی ہوں؟'
-            : 'Hello friend! I am Zara, happy to help with any everyday questions or mobile tasks. How can I help you today?';
+            ? 'ہیلو دوست! میں آئرہ ہوں — بتائیے ابھی کیا حال ہے، کس بات پر گپ شپ یا مدد کروں؟'
+            : 'Hey friend! I am Aaira, happy to chat or help with anything you need right now.';
       } else {
         const nick = !safeNickname || safeNickname === 'My Love' ? 'میری جان' : safeNickname;
         if (scheduleNote) {
@@ -2382,6 +2543,8 @@ app.post('/api/chat', async (req, res) => {
     }
     replyText = stripEmotionalAudioTags(replyText);
 
+    const elevenCaller = resolveElevenLabsCallerOverride(req, ownerAuth, elevenLabsVoiceId);
+
     const ttsRes = skipServerTts
       ? null
       : await generateZaraAudioWithMeta(replyText, voiceName, {
@@ -2396,6 +2559,8 @@ app.post('/api/chat', async (req, res) => {
           ttsEngine,
           emotionalVoiceEnabled: Boolean(emotionalVoiceEnabled),
           userText: message,
+          elevenLabsApiKey: elevenCaller.overrideApiKey,
+          elevenLabsVoiceId: elevenCaller.overrideVoiceId,
         });
     res.json({
       text: replyText,
@@ -2459,9 +2624,11 @@ app.post('/api/voice-chat', async (req, res) => {
       imageBase64,
       visionSource,
       memoryDigest = '',
+      memoriesList = [],
       allowClientInterceptFastPath = false,
       hasPendingConfirm = false,
       emotionalVoiceEnabled = true,
+      elevenLabsVoiceId = '',
       brainMode,
       ttsEngine,
       enabledAiEngines,
@@ -2475,7 +2642,7 @@ app.post('/api/voice-chat', async (req, res) => {
         ? userNickname.trim().slice(0, 48)
         : 'جان'
       : 'Friend';
-    const safeMemoryDigest =
+    const baseMemoryDigest =
       typeof memoryDigest === 'string' ? memoryDigest.slice(0, 4500) : '';
     const effectiveLove = verifiedOwner && Boolean(loveMode);
     const effectiveBold = verifiedOwner && Boolean(unfilteredBoldTalk);
@@ -2592,6 +2759,35 @@ app.post('/api/voice-chat', async (req, res) => {
       });
     }
 
+    // Match user's spoken query against provided memoriesList so spoken chats recall relevant facts accurately
+    let safeMemoryDigest = baseMemoryDigest;
+    if (Array.isArray(memoriesList) && memoriesList.length > 0 && userTranscription) {
+      const tokens: string[] = String(userTranscription)
+        .toLowerCase()
+        .split(/[\s,?.!]+/)
+        .filter((t: string) => t.length >= 3);
+      const matchedVoiceMems = memoriesList
+        .map((m: any) => {
+          const hay = `${m?.title || ''} ${m?.details || ''} ${m?.category || ''}`.toLowerCase();
+          let score = 0;
+          if (hay.includes(userTranscription.toLowerCase())) score += 6;
+          for (const tok of tokens) {
+            if (hay.includes(tok)) score += 2;
+          }
+          return { m, score };
+        })
+        .filter((x: { score: number }) => x.score > 0)
+        .sort((a: { score: number }, b: { score: number }) => b.score - a.score)
+        .slice(0, 6)
+        .map(
+          (x: { m: any }) =>
+            `- [${String(x.m?.category || 'memory').toUpperCase()}] ${String(x.m?.title || 'Memory').slice(0, 80)}: ${String(x.m?.details || '').slice(0, 220)}`
+        );
+      if (matchedVoiceMems.length > 0) {
+        safeMemoryDigest = `${baseMemoryDigest}\n\nVOICE-MATCHED MEMORIES FOR THIS SPOKEN TURN:\n${matchedVoiceMems.join('\n')}`.slice(0, 5200);
+      }
+    }
+
     const detectedCmd = detectServerMobileCommand(userTranscription);
     const detectedMusicCmd = detectedCmd ? null : detectServerMusicCommand(userTranscription);
     const isUtilityCommand = Boolean(detectedCmd || detectedMusicCmd);
@@ -2687,14 +2883,14 @@ app.post('/api/voice-chat', async (req, res) => {
       }
       if (detectedCmd.action === 'close_zara') {
         return lang === 'english'
-          ? 'Closing Zara standby mode now.'
+          ? 'Putting Aaira in standby mode now.'
           : lang === 'hindi'
-          ? 'ठीक है, मैं अभी ज़ारा को स्टैंडबाय मोड में बंद कर रही हूँ।'
+          ? 'ठीक है, मैं अभी आयरा को स्टैंडबाय मोड में रख रही हूँ।'
           : lang === 'punjabi'
-          ? 'ਠੀਕ ਐ ਜੀ, ਮੈਂ ਹੁਣੇ ਜ਼ਾਰਾ ਨੂੰ ਸਟੈਂਡਬਾਏ ਮੋਡ ਵਿੱਚ ਬੰਦ ਕਰ ਰਹੀ ਆਂ।'
+          ? 'ਠੀਕ ਐ ਜੀ, ਮੈਂ ਹੁਣੇ ਆਇਰਾ ਨੂੰ ਸਟੈਂਡਬਾਏ ਮੋਡ ਵਿੱਚ ਕਰ ਰਹੀ ਆਂ।'
           : lang === 'roman_urdu'
-          ? 'Ji, main abhi Zara ko standby mode mein band kar rahi hoon.'
-          : 'جی، میں ابھی زارا کو اسٹینڈ بائی موڈ میں بند کر رہی ہوں۔';
+          ? 'Ji, main abhi Aaira ko standby mode mein rakh rahi hoon.'
+          : 'جی، میں ابھی آئرہ کو اسٹینڈ بائی موڈ میں رکھ رہی ہوں۔';
       }
       if (detectedCmd.action === 'back') {
         return lang === 'english'
@@ -2823,6 +3019,8 @@ app.post('/api/voice-chat', async (req, res) => {
     }
     zaraReply = stripEmotionalAudioTags(zaraReply);
 
+    const elevenVoiceCaller = resolveElevenLabsCallerOverride(req, ownerAuth, elevenLabsVoiceId);
+
     const ttsRes = await generateZaraAudioWithMeta(zaraReply, voiceName, {
       loveMode: effectiveLove,
       romanceIntensity: effectiveIntensity,
@@ -2835,6 +3033,8 @@ app.post('/api/voice-chat', async (req, res) => {
       ttsEngine,
       emotionalVoiceEnabled: Boolean(emotionalVoiceEnabled),
       userText: userTranscription,
+      elevenLabsApiKey: elevenVoiceCaller.overrideApiKey,
+      elevenLabsVoiceId: elevenVoiceCaller.overrideVoiceId,
     });
 
     res.json({
@@ -2894,6 +3094,7 @@ app.post('/api/tts', async (req, res) => {
       language = 'auto',
       ttsEngine,
       emotionalVoiceEnabled = true,
+      elevenLabsVoiceId = '',
     } = req.body || {};
 
     if (!text || typeof text !== 'string') {
@@ -2915,6 +3116,7 @@ app.post('/api/tts', async (req, res) => {
     const effectiveLove = verifiedOwner && Boolean(loveMode);
     const effectiveIntensity = effectiveLove ? romanceIntensity : 'calm';
     const effectiveEmotion = normalizeCompanionEmotion(emotionMode, verifiedOwner);
+    const elevenTtsCaller = resolveElevenLabsCallerOverride(req, ownerAuth, elevenLabsVoiceId);
 
     const ttsRes = await generateZaraAudioWithMeta(safeText, voiceName, {
       loveMode: effectiveLove,
@@ -2925,6 +3127,8 @@ app.post('/api/tts', async (req, res) => {
       ttsEngine,
       emotionalVoiceEnabled: Boolean(emotionalVoiceEnabled),
       userText: typeof userText === 'string' ? userText.slice(0, 400) : '',
+      elevenLabsApiKey: elevenTtsCaller.overrideApiKey,
+      elevenLabsVoiceId: elevenTtsCaller.overrideVoiceId,
     });
     if (ttsRes.audioBase64) {
       const mimeType = ttsRes.audioMimeType || 'audio/wav';
@@ -3071,6 +3275,209 @@ app.post('/api/voices/custom/config', (req, res) => {
     return res.status(400).json({
       ok: false,
       error: err?.message || 'Failed to update custom voice configuration.',
+    });
+  }
+});
+
+// ==================== ELEVENLABS FEMALE VOICE SETTINGS (SCOPED PROXY VAULT) ====================
+app.get('/api/voices/elevenlabs/status', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const ownerAuth = await verifyOwnerRequest(req);
+  return res.json(buildElevenLabsStatusPayload(req, ownerAuth));
+});
+
+app.post('/api/voices/elevenlabs/config', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const ownerAuth = await verifyOwnerRequest(req);
+    const scopeKey = resolveElevenLabsScopeKey(req, ownerAuth);
+    const { apiKey, voiceId, clear } = req.body || {};
+
+    if (clear === true) {
+      elevenLabsSessionVault.delete(scopeKey);
+      clearTtsAudioCache();
+      return res.json(buildElevenLabsStatusPayload(req, ownerAuth));
+    }
+
+    const patch: Partial<ScopedElevenLabsSessionEntry> = {};
+
+    if (typeof voiceId === 'string' && voiceId.trim()) {
+      const cleanVoice = voiceId.trim();
+      if (!isValidElevenLabsVoiceId(cleanVoice)) {
+        return res.status(400).json({
+          ok: false,
+          error:
+            'Invalid ElevenLabs Female Voice ID format. Use 6–64 alphanumeric characters, dashes, or underscores (e.g., EXAVITQu4vr4xnSDxMaL).',
+        });
+      }
+      patch.voiceId = cleanVoice;
+    }
+
+    if (typeof apiKey === 'string' && apiKey.trim()) {
+      const cleanKey = apiKey.trim();
+      if (!isValidElevenLabsApiKeyFormat(cleanKey)) {
+        return res.status(400).json({
+          ok: false,
+          error:
+            'Invalid ElevenLabs API key format. Please paste your full secret key without spaces.',
+        });
+      }
+      patch.apiKey = cleanKey;
+      patch.lastConnectionOk = undefined;
+      patch.lastConnectionMessage =
+        'ElevenLabs API key saved securely for this session. Tap Test Voice to verify.';
+    }
+
+    if (Object.keys(patch).length > 0) {
+      upsertElevenLabsSessionVault(scopeKey, patch);
+      clearTtsAudioCache();
+    }
+
+    return res.json(buildElevenLabsStatusPayload(req, ownerAuth));
+  } catch (err: any) {
+    return res.status(400).json({
+      ok: false,
+      error: err?.message || 'Failed to save ElevenLabs voice settings.',
+    });
+  }
+});
+
+app.post('/api/voices/elevenlabs/test', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const ownerAuth = await verifyOwnerRequest(req);
+    const scopeKey = resolveElevenLabsScopeKey(req, ownerAuth);
+    const existing = elevenLabsSessionVault.get(scopeKey);
+
+    const {
+      text,
+      language = 'auto',
+      voiceId,
+      apiKey,
+      emotionalVoiceEnabled = true,
+      emotionMode = 'apnapan',
+    } = req.body || {};
+
+    const envVoiceCandidate = process.env.ELEVENLABS_VOICE_ID?.trim() || '';
+    const safeEnvVoice = isValidElevenLabsVoiceId(envVoiceCandidate)
+      ? envVoiceCandidate
+      : DEFAULT_ELEVENLABS_FEMALE_VOICE_ID;
+    const cleanVoiceId =
+      typeof voiceId === 'string' && voiceId.trim()
+        ? voiceId.trim()
+        : existing?.voiceId?.trim() || safeEnvVoice;
+
+    if (!isValidElevenLabsVoiceId(cleanVoiceId)) {
+      return res.status(400).json({
+        ok: false,
+        error:
+          'Invalid ElevenLabs Female Voice ID format. Use 6–64 alphanumeric characters (e.g., EXAVITQu4vr4xnSDxMaL).',
+        status: buildElevenLabsStatusPayload(req, ownerAuth),
+      });
+    }
+
+    let effectiveKey = existing?.apiKey?.trim() || process.env.ELEVENLABS_API_KEY?.trim() || '';
+    if (typeof apiKey === 'string' && apiKey.trim()) {
+      const candidateKey = apiKey.trim();
+      if (!isValidElevenLabsApiKeyFormat(candidateKey)) {
+        return res.status(400).json({
+          ok: false,
+          error:
+            'Invalid ElevenLabs API key format. Please paste your full secret key without spaces.',
+          status: buildElevenLabsStatusPayload(req, ownerAuth),
+        });
+      }
+      effectiveKey = candidateKey;
+    }
+
+    if (!effectiveKey) {
+      const msg =
+        'No ElevenLabs API key is configured. Enter your API key and tap Save Settings or Test Voice.';
+      upsertElevenLabsSessionVault(scopeKey, {
+        voiceId: cleanVoiceId,
+        lastConnectionOk: false,
+        lastConnectionMessage: msg,
+        lastCheckedIso: new Date().toISOString(),
+      });
+      return res.status(400).json({
+        ok: false,
+        error: msg,
+        status: buildElevenLabsStatusPayload(req, ownerAuth),
+      });
+    }
+
+    const langNorm = String(language || 'auto').toLowerCase();
+    const defaultSample =
+      langNorm === 'english'
+        ? 'Hello! This is Aaira speaking with your configured ElevenLabs female voice.'
+        : langNorm === 'hindi'
+        ? 'नमस्ते! मैं आयरा हूँ, आपकी ElevenLabs महिला आवाज़ बिल्कुल साफ़ और नैचुरल है।'
+        : 'السلام علیکم! میں آئرہ ہوں، آپ کی ElevenLabs خاتون آواز بالکل صاف اور قدرتی ہے۔';
+
+    const sampleText =
+      typeof text === 'string' && text.trim() ? text.trim().slice(0, 320) : defaultSample;
+
+    const testRes = await aiOrchestrator.testElevenLabsVoiceDirect({
+      text: sampleText,
+      overrideApiKey: effectiveKey,
+      overrideVoiceId: cleanVoiceId,
+      emotionalVoiceEnabled: emotionalVoiceEnabled !== false,
+      emotionMode: typeof emotionMode === 'string' ? emotionMode : 'apnapan',
+      language: langNorm,
+    });
+
+    const checkedIso = new Date().toISOString();
+    if (!testRes.ok || !testRes.audioBase64) {
+      const errText = testRes.errorMessage || 'ElevenLabs voice test failed.';
+      const errStatus = testRes.errorStatus && testRes.errorStatus >= 400 ? testRes.errorStatus : 502;
+      upsertElevenLabsSessionVault(scopeKey, {
+        voiceId: cleanVoiceId,
+        lastConnectionOk: false,
+        lastConnectionMessage: errText,
+        lastCheckedIso: checkedIso,
+      });
+      return res.status(errStatus).json({
+        ok: false,
+        statusCode: errStatus,
+        error: errText,
+        status: buildElevenLabsStatusPayload(req, ownerAuth),
+      });
+    }
+
+    // Persist verified key/voiceId in the caller's scoped session vault
+    if (typeof apiKey === 'string' && apiKey.trim()) {
+      upsertElevenLabsSessionVault(scopeKey, {
+        apiKey: effectiveKey,
+        voiceId: cleanVoiceId,
+        lastConnectionOk: true,
+        lastConnectionMessage: `Connected via ${testRes.modelIdUsed} (Voice ${cleanVoiceId})`,
+        lastCheckedIso: checkedIso,
+      });
+    } else {
+      upsertElevenLabsSessionVault(scopeKey, {
+        voiceId: cleanVoiceId,
+        lastConnectionOk: true,
+        lastConnectionMessage: `Connected via ${testRes.modelIdUsed} (Voice ${cleanVoiceId})`,
+        lastCheckedIso: checkedIso,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      audio: testRes.audioBase64,
+      audioMimeType: testRes.audioMimeType || 'audio/mpeg',
+      format: testRes.audioMimeType === 'audio/wav' ? 'wav' : 'mp3',
+      providerUsed: 'elevenlabs',
+      modelIdUsed: testRes.modelIdUsed,
+      voiceIdUsed: testRes.voiceIdUsed,
+      statusCode: 200,
+      message: `Connected cleanly via ${testRes.modelIdUsed}.`,
+      status: buildElevenLabsStatusPayload(req, ownerAuth),
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      ok: false,
+      error: err?.message || 'Unexpected error testing ElevenLabs voice.',
     });
   }
 });

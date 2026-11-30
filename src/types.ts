@@ -26,14 +26,15 @@ export interface AiAssistantProfile {
 export const ZARA_AI_ASSISTANTS: AiAssistantProfile[] = [
   {
     id: 'zara',
-    name: 'Zara AI Assistant',
-    shortLabel: 'Zara',
-    tagline: 'Personal Voice, Phone, Social & Music OS',
-    description: 'Natural voice assistant for phone control, YouTube songs, WhatsApp messaging & social apps.',
+    name: 'Aaira AI Companion',
+    shortLabel: 'Aaira',
+    tagline: 'Emotionally Expressive AI Companion · Voice, Care & Memory',
+    description:
+      'Realistic female AI companion with emotional intelligence, Hindi/Urdu/English & mixed-language conversations, permanent memory, and phone/media assistance.',
     defaultVoice: 'Zephyr',
     accentColor: 'rose',
     isAiPersona: true,
-    disclosureText: 'Zara Personal AI Assistant',
+    disclosureText: 'Aaira AI Personal Companion',
   },
 ];
 
@@ -121,6 +122,18 @@ export type EmotionalVoiceStyle =
   | 'whispering'
   | 'calm';
 
+export type DetectedUserEmotionState =
+  | 'happy'
+  | 'sad'
+  | 'angry'
+  | 'stressed'
+  | 'lonely'
+  | 'excited'
+  | 'frustrated'
+  | 'playful'
+  | 'affectionate'
+  | 'neutral';
+
 export interface CustomVoiceStatus {
   configured: boolean;
   enabled: boolean;
@@ -130,6 +143,25 @@ export interface CustomVoiceStatus {
   source: 'env' | 'replicated' | 'manual' | 'none';
   createdAtIso?: string;
   expireTime?: string;
+}
+
+export interface ElevenLabsVoiceStatus {
+  configured?: boolean;
+  hasApiKey: boolean;
+  keySource?: 'android_keystore' | 'session_vault' | 'server_env' | 'none';
+  storageMode?: 'android_keystore' | 'session_proxy' | 'server_env' | 'unconfigured';
+  maskedKeyPreview?: string | null;
+  apiKeyPreview?: string | null;
+  voiceId: string;
+  defaultVoiceId?: string;
+  modelId?: string;
+  hardwareBacked?: boolean;
+  connectionStatus?: 'connected' | 'configured' | 'error' | 'not_configured';
+  statusMessage?: string;
+  status?: string;
+  lastError?: string;
+  lastCheckedIso?: string;
+  availableModels?: string[];
 }
 
 export interface ZaraVoiceProfile {
@@ -306,6 +338,7 @@ export interface PersonalityConfig {
   brainMode?: AiBrainEngineId;
   sttEngine?: SttEngineId;
   ttsEngine?: TtsEngineId;
+  elevenLabsVoiceId?: string;
   enabledAiEngines?: Record<string, boolean>;
 }
 

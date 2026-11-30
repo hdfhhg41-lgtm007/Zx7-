@@ -78,11 +78,11 @@ export function detectReplyLanguage(
   // Roman script clues distinguishing Roman Urdu (Pakistani conversational) vs Roman Hindi vs English
   const lower = sample.toLowerCase();
   const hasUrduWords =
-    /\b(assalam|alaikum|shukriya|mehrbani|kya haal|theek hoon|aapka|mera|meri|batayein|zaroor|khushi|udaas|pyar|bilkul|samajh|karoon|sakoon|sakti|hoon|hain|achha ji|hadd hoti|naraz|rooth|kis se|kahan the|yaad aayi|jaan|khayal|chup|bakwas|nakhre)\b/i.test(
+    /\b(assalam|alaikum|shukriya|mehrbani|kya haal|theek hoon|aapka|mera|meri|batayein|zaroor|khushi|udaas|pyar|bilkul|samajh|karoon|sakoon|sakti|hoon|hain|achha ji|hadd hoti|naraz|rooth|kis se|kahan the|yaad aayi|jaan|khayal|chup|bakwas|nakhre|tang aa|dimag kharab)\b/i.test(
       lower
     );
   const hasHindiWords =
-    /\b(namaste|dhanyavaad|dhanyawad|kripaya|kaise ho|bahut accha|samjha|sahayata|chinta|khush|pyaar|dhire|madad karoon)\b/i.test(
+    /\b(namaste|dhanyavaad|dhanyawad|kripaya|kaise ho|bahut accha|samjha|sahayata|chinta|khush|pyaar|dhire|madad karoon|kaise hain|kya haal hai|theek hun)\b/i.test(
       lower
     );
 
@@ -157,7 +157,7 @@ export function detectResponseEmotion(params: {
 
   // 5. Laughing (laughter, jokes, playful amusement)
   if (
-    /[😂🤣😆😹]|\b(?:(?:ha){2,}|(?:he){2,}|(?:hi){2,}|lol|lmao|hilarious|funny|laugh|laughing|giggle|chuckle|joke|kidding|hansi|hasna|mazak|mazaq|latifa)\b/i.test(
+    /[😂🤣😆😹]|\b(?:(?:ha){2,}|(?:he){2,}|(?:hi){2,}|lol|lmao|hilarious|funny|laugh|laughing|giggle|chuckle|joke|kidding|hansi|hasna|mazak|mazaq|latifa|masti)\b/i.test(
       combined
     ) ||
     /(ہنسی|ہاہا|قہقہہ|لطیفہ|مذاق|مزاحیہ|ہنس|हँसी|हंसी|हाहा|मज़ाक|मजाक|चुटकुला)/i.test(combined)
@@ -165,36 +165,38 @@ export function detectResponseEmotion(params: {
     return 'laughing';
   }
 
-  // 6. Angry / Narazgi (frustration, firm displeasure, stern attitude)
+  // 6. Angry / Frustrated / Narazgi (frustration, firm displeasure, stern attitude)
   if (
-    /[😠😡🤬😒]|\b(angry|furious|annoyed|irritated|outraged|mad at|stop it|unacceptable|enough|gussa|naraz|naraaz|rooth|khafa|chidh|badtameez|achha ji|baat mat karo)\b/i.test(
+    /[😠😡🤬😒😤]|\b(angry|furious|annoyed|irritated|frustrated|frustrating|fed up|outraged|mad at|stop it|unacceptable|enough|gussa|naraz|naraaz|rooth|khafa|chidh|badtameez|achha ji|baat mat karo|tang aa gaya|dimag kharab)\b/i.test(
       combined
     ) ||
-    /(غصہ|غصے|ناراض|روٹھ|خفا|برہم|اچھا جی|بات مت کرو|गुस्सा|नाराज़|नाराज|क्रोध|खफा)/i.test(combined) ||
+    /(غصہ|غصے|ناراض|روٹھ|خفا|برہم|اچھا جی|بات مت کرو|تنگ آ گیا|دماغ خراب|गुस्सा|नाराज़|नाराज|क्रोध|खफा|चिढ़|तंग आ गया|झुंझलाहट)/i.test(
+      combined
+    ) ||
     params.emotionHint === 'gussa' ||
     params.emotionHint === 'narazgi'
   ) {
     return 'angry';
   }
 
-  // 7. Sad (empathy, grief, apologies, hurting, loneliness)
+  // 7. Sad / Lonely / Stressed (empathy, grief, loneliness, burnout)
   if (
-    /[😔😞]|\b(sad|sorry|apologies|apologize|unfortunately|lonely|alone|painful|miss you|depressed|worried|udaas|udas|dukhi|afsos|gham|pareshan|takleef)\b/i.test(
+    /[😔😞]|\b(sad|sorry|apologies|apologize|unfortunately|lonely|loneliness|alone|painful|miss you|depressed|worried|stressed|stress|overwhelmed|burnout|exhausted|udaas|udas|dukhi|afsos|gham|pareshan|takleef|akela|tanha|tension|thakan)\b/i.test(
       combined
     ) ||
-    /(اداس|افسوس|دکھ|دکھی|غم|تنہا|پریشان|تکلیف|उदास|दुख|दुखी|अफसोस|अकेला|परेशान|तकलीफ)/i.test(
+    /(اداس|افسوس|دکھ|دکھی|غم|تنہا|اکیلا|پریشان|تکلیف|ٹینشن|تھک|उदास|दुख|दुखी|अफसोस|अकेला|तन्हा|परेशान|तकलीफ|तनाव|थक)/i.test(
       combined
     )
   ) {
     return 'sad';
   }
 
-  // 8. Caring (tender concern, checking in, protective warmth)
+  // 8. Caring (tender concern, checking in, protective warmth, loving scolding)
   if (
-    /\b(take care|khayal rakho|khayal rakhna|khana khaya|neend|aaram|thak|fikar|pareshan mat ho|dawai|tabiyat|sukoon)\b/i.test(
+    /\b(take care|khayal rakho|khayal rakhna|khana khaya|neend|aaram|thak|fikar|pareshan mat ho|dawai|tabiyat|sukoon|break lo|daant)\b/i.test(
       combined
     ) ||
-    /(خیال رکھ|کھانا کھایا|آرام|تھک|فکر|طبیعت|دوائی|سکون|ख्याल रख|खाना खाया|आराम|फिक्र|तबीयत)/i.test(
+    /(خیال رکھ|کھانا کھایا|آرام|تھک|فکر|طبیعت|دوائی|سکون|ڈانٹ|ख्याल रख|खाना खाया|आराम|फिक्र|तबीयत|डाँट)/i.test(
       combined
     ) ||
     params.emotionHint === 'apnapan'
@@ -230,11 +232,11 @@ export function detectResponseEmotion(params: {
 
   // 11. Excited (enthusiasm, celebration, strong positive energy)
   if (
-    /[🎉🥳🔥🤩⚡]|\b(excited|amazing|awesome|fantastic|wonderful|brilliant|congrats|congratulations|yay|woohoo|can't wait|let's go|thrilled|zabardast|shandaar|mubarak|kamaal|badhiya)\b/i.test(
+    /[🎉🥳🔥🤩⚡]|\b(excited|super excited|hyped|pumped|amazing|awesome|fantastic|wonderful|brilliant|congrats|congratulations|yay|woohoo|can't wait|let's go|thrilled|zabardast|shandaar|mubarak|kamaal|badhiya|josh)\b/i.test(
       combined
     ) ||
     (reply.match(/!/g)?.length ?? 0) >= 2 ||
-    /(زبردست|شاندار|مبارک|کمال|بے حد خوش|پرجوش|शानदार|बधाई|कमाल|बहुत बढ़िया|उत्साहित|रोमांचक)/i.test(
+    /(زبردست|شاندار|مبارک|کمال|بے حد خوش|پرجوش|جوش|शानदार|बधाई|कमाल|बहुत बढ़िया|उत्साहित|रोमांचक)/i.test(
       combined
     )
   ) {

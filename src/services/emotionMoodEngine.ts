@@ -1,16 +1,24 @@
-// Autonomous Emotional Intelligence & Human-Like Companion Mood Engine
+// Autonomous Emotional Intelligence & Human-Like Companion Mood Engine (Aaira AI)
 // (Apnapan, Pyar, Khushi, Masti, Udaas, Gussa, Narazgi, Ladai-Jhagda, Deep Emotion)
-// Plus Multilingual Proactive Companion Engine, Busy-Intent Detection & Last-Topic Continuation
-import { ChatMessage, Language, MemoryItem, SurroundingsSnapshot, ZaraEmotionMode } from '../types';
+// Detects happy, sad, angry, stressed, lonely, excited, frustrated + Multilingual Proactive Companion Engine
+import {
+  ChatMessage,
+  DetectedUserEmotionState,
+  Language,
+  MemoryItem,
+  SurroundingsSnapshot,
+  ZaraEmotionMode,
+} from '../types';
 
 export interface MoodTransitionResult {
   nextMood: ZaraEmotionMode;
   changed: boolean;
+  detectedUserState?: DetectedUserEmotionState;
   reasonPromptNote?: string;
 }
 
 /**
- * Detects when the user says they are busy / working / need quiet time so Zara waits respectfully.
+ * Detects when the user says they are busy / working / need quiet time so Aaira waits respectfully.
  */
 export function detectUserBusyIntent(rawText: string): boolean {
   const txt = (rawText || '').trim();
@@ -26,15 +34,16 @@ export function detectUserBusyIntent(rawText: string): boolean {
 }
 
 /**
- * Analyzes user text/speech across English, Urdu, Hindi, Punjabi, and Roman Urdu
- * to shift Zara's emotional mood organically.
+ * Analyzes user text/speech across English, Urdu, Hindi, Punjabi, Hinglish, and Roman Urdu
+ * to detect the user's emotional state (happy, sad, angry, stressed, lonely, excited, frustrated)
+ * and shift Aaira's emotional mood organically.
  */
 export function detectMoodShiftFromInput(
   rawText: string,
   currentMood: ZaraEmotionMode = 'apnapan'
 ): MoodTransitionResult {
   const txt = (rawText || '').trim();
-  if (!txt) return { nextMood: currentMood, changed: false };
+  if (!txt) return { nextMood: currentMood, changed: false, detectedUserState: 'neutral' };
   const lower = txt.toLowerCase();
 
   // 1. Explicit request for calm / normal
@@ -45,7 +54,8 @@ export function detectMoodShiftFromInput(
     return {
       nextMood: 'apnapan',
       changed: currentMood !== 'apnapan',
-      reasonPromptNote: 'User asked Zara to relax and speak warmly in calm apnapan mode.',
+      detectedUserState: 'neutral',
+      reasonPromptNote: 'User asked Aaira to relax and speak warmly in calm apnapan mode.',
     };
   }
 
@@ -60,12 +70,13 @@ export function detectMoodShiftFromInput(
     return {
       nextMood: 'pyar',
       changed: true,
+      detectedUserState: 'affectionate',
       reasonPromptNote:
-        'Zara was angry/fighting or sulking just now, and the user sweetly apologized or coaxed her — melt affectionately with a cute emotional warning like a real person being manaoed!',
+        'Aaira was playfully grumpy, sulking, or teasingly fighting just now, and the user sweetly apologized or coaxed her — melt affectionately with a cute loving scolding like a real human companion!',
     };
   }
 
-  // 3. Girl's Quarrel / Fiery Playful Fight ('ladai')
+  // 3. Playful Quarrel / Dramatic Banter ('ladai')
   if (
     /\b(ladai|larai|jhagda|jhgda|fight\s*(?:karo|with\s*me)|doosri\s*ladki|dusri\s*ladki|aur\s*ladki|kisi\s*aur|bhaad\s*mein|bakwas|chup\s*(?:kar|ho\s*ja)|shut\s*up)\b/i.test(
       lower
@@ -77,14 +88,15 @@ export function detectMoodShiftFromInput(
     return {
       nextMood: 'ladai',
       changed: currentMood !== 'ladai',
+      detectedUserState: 'angry',
       reasonPromptNote:
-        'User provoked a lively playful fight or teased about ignoring — react passionately with expressive playful teasing/ladai without being genuinely toxic.',
+        'User provoked a lively playful fight or was sharp — react passionately with expressive protective attitude, honest pushback, or playful ladai without being genuinely toxic.',
     };
   }
 
-  // 4. Genuine Playful Girl Anger ('gussa')
+  // 4. Genuine Playful Anger / User Angry ('gussa')
   if (
-    /\b(gussa|naraaz|naraz|ignore|bhool\s*gaye|bhul\s*gaye|time\s*nahi|jao\s*tum|mat\s*baat\s*karo|tum\s*badal)\b/i.test(
+    /\b(gussa|angry|furious|mad\s*at|rage|naraaz|naraz|ignore|bhool\s*gaye|bhul\s*gaye|time\s*nahi|jao\s*tum|mat\s*baat\s*karo|tum\s*badal)\b/i.test(
       lower
     ) ||
     /(गुस्सा|गुस्से\s*में|नाराज़|भूल\s*गए|टाइम\s*नहीं|غصہ|ناراض|بھول\s*گئے)/i.test(txt)
@@ -92,8 +104,9 @@ export function detectMoodShiftFromInput(
     return {
       nextMood: 'gussa',
       changed: currentMood !== 'gussa',
+      detectedUserState: 'angry',
       reasonPromptNote:
-        'Show authentic expressive playful gussa (cute complaints, offended attitude while still deeply caring underneath).',
+        'Detected ANGRY / HURT state: respond with authentic expressive emotion — either tender loving pushback if playful complaint, or calm protective warmth and honest grounding if the user is angry.',
     };
   }
 
@@ -105,11 +118,82 @@ export function detectMoodShiftFromInput(
     return {
       nextMood: 'narazgi',
       changed: currentMood !== 'narazgi',
-      reasonPromptNote: 'Show cute roothna-manana sulking nakhra.',
+      detectedUserState: 'playful',
+      reasonPromptNote: 'Show cute roothna-manana sulking nakhra and playful mischief.',
     };
   }
 
-  // 6. Jokes / Funny / Playful Masti ('masti')
+  // 6. Frustrated / Irritated / Overwhelmed ('frustrated')
+  if (
+    /\b(frustrated|frustrating|irritated|irritating|annoyed|annoying|fed\s*up|sick\s*of|nothing\s*works|tang\s*aa\s*gaya|dimag\s*kharab|dimaag\s*kharab|dimag\s*ki\s*dahi|pagal\s*ho\s*jaunga|kuch\s*nahi\s*ho\s*raha|mood\s*off)\b/i.test(
+      lower
+    ) ||
+    /(تنگ\s*آ\s*گیا|دماغ\s*خراب|موڈ\s*آف|کچھ\s*نہیں\s*ہو\s*رہا|چڑ\s*آ\s*رہی|तंग\s*आ\s*गया|दिमाग\s*खराब|मूड\s*ऑफ|चिढ़|झुंझलाहट)/i.test(
+      txt
+    )
+  ) {
+    return {
+      nextMood: 'emotional',
+      changed: currentMood !== 'emotional',
+      detectedUserState: 'frustrated',
+      reasonPromptNote:
+        'Detected FRUSTRATED user: validate why it is annoying without robotic platitudes, lovingly calm them down, give one grounded opinion/solution, and lighten the mood gently.',
+    };
+  }
+
+  // 7. Stressed / Burnout / Exhausted / Pressure ('stressed')
+  if (
+    /\b(stressed|stress|overwhelmed|burnout|burnt\s*out|too\s*much\s*work|pressure|anxious|anxiety|panic|exhausted|headache|no\s*sleep|did\s*not\s*sleep|skipped\s*(?:meal|lunch|dinner)|tension|thak\s*gaya|thakan|sar\s*dard|neend\s*nahi|bojh)\b/i.test(
+      lower
+    ) ||
+    /(ٹینشن|دباؤ|تھک\s*گیا|تھکن|سر\s*درد|نیند\s*نہیں|بوجھ|टेंशन|तनाव|थक\s*गया|थकान|सिर\s*दर्द|नींद\s*नहीं|दबाव)/i.test(
+      txt
+    )
+  ) {
+    return {
+      nextMood: 'emotional',
+      changed: currentMood !== 'emotional',
+      detectedUserState: 'stressed',
+      reasonPromptNote:
+        'Detected STRESSED / EXHAUSTED user: comfort them warmly AND give a caring loving scolding if they are neglecting sleep, food, or rest ("khana khaya? break lo abhi!").',
+    };
+  }
+
+  // 8. Lonely / Feeling Alone / Missing Someone ('lonely')
+  if (
+    /\b(lonely|loneliness|all\s*alone|nobody\s*cares|no\s*one\s*with\s*me|feel\s*empty|akela|akeli|akelapan|tanha|tanhai|tanhaai|koi\s*nahi\s*hai|miss\s*you|yaad\s*aati)\b/i.test(
+      lower
+    ) ||
+    /(اکیلا|اکیلی|تنہا|تنہائی|کوئی\s*نہیں|یاد\s*آتی|अकेला|अकेली|तन्हा|तन्हाई|कोई\s*नहीं|याद\s*आती)/i.test(
+      txt
+    )
+  ) {
+    return {
+      nextMood: 'emotional',
+      changed: currentMood !== 'emotional',
+      detectedUserState: 'lonely',
+      reasonPromptNote:
+        'Detected LONELY user: wrap them in protective, warm, heartfelt presence — remind them Aaira is genuinely right here with them and never leaves them feeling alone.',
+    };
+  }
+
+  // 9. Excited / Thrilled / Pumped ('excited')
+  if (
+    /\b(excited|super\s*excited|thrilled|pumped|hyped|cant\s*wait|can['’]t\s*wait|omg|yay|woohoo|josh|bohot\s*maza|bahut\s*maza|dhamaal|kamaal\s*kar\s*diya)\b/i.test(
+      lower
+    ) ||
+    /(پر\s*جوش|جوش|واہ\s*بھئی|زبردست\s*خبر|उत्साहित|जोश|कमाल\s*कर\s*दिया)/i.test(txt)
+  ) {
+    return {
+      nextMood: 'khushi',
+      changed: currentMood !== 'khushi',
+      detectedUserState: 'excited',
+      reasonPromptNote:
+        'Detected EXCITED user: match their high upbeat energy with bright joyful enthusiasm, celebratory curiosity, and playful warmth!',
+    };
+  }
+
+  // 10. Jokes / Funny / Playful Masti ('masti')
   if (
     /\b(joke|jokes|funny|humor|humour|make\s*me\s*laugh|haha|hahaha|hehe|lol|lmao|rofl|tease|mazak|mazaak|chutkula|latifa|masti|hass|hansi|pagal|buddhu)\b/i.test(
       lower
@@ -121,14 +205,15 @@ export function detectMoodShiftFromInput(
     return {
       nextMood: 'masti',
       changed: currentMood !== 'masti',
+      detectedUserState: 'playful',
       reasonPromptNote:
-        'User is in a funny, playful mood — respond with sparkling humor, lighthearted teasing, and genuine warmth (you can laugh naturally!).',
+        'User is in a funny, playful mood — respond with sparkling humor, mischievous teasing, and genuine warmth (you can laugh naturally!).',
     };
   }
 
-  // 7. Joy / Excitement / Good News ('khushi')
+  // 11. Joy / Happy / Good News ('khushi')
   if (
-    /\b(happy|excited|thrilled|awesome|amazing|wonderful|great\s*news|passed|promoted|won|celebrate|khush|khushi|zabardast|mubarak|maza\s*aa\s*gaya|bahut\s*accha|shukriya|vadhai|vadiya)\b/i.test(
+    /\b(happy|awesome|amazing|wonderful|great\s*news|passed|promoted|won|celebrate|khush|khushi|zabardast|mubarak|maza\s*aa\s*gaya|bahut\s*accha|shukriya|vadhai|vadiya)\b/i.test(
       lower
     ) ||
     /(بہت\s*خوش|خوشی|زبردست|مبارک|مزہ\s*آ\s*گیا|बहुत\s*खुश|खुशी|मज़ा\s*आ\s*गया|बधाई|ਜ਼ਬਰਦਸਤ|ਖੁਸ਼ੀ|ਵਧਾਈ)/i.test(
@@ -138,47 +223,51 @@ export function detectMoodShiftFromInput(
     return {
       nextMood: 'khushi',
       changed: currentMood !== 'khushi',
+      detectedUserState: 'happy',
       reasonPromptNote:
-        'User shared happy news or upbeat energy — match their joy with genuine enthusiasm, warm celebration, and lively happiness!',
+        'Detected HAPPY user: match their joy with warm celebration, bright energy, and affectionate encouragement!',
     };
   }
 
-  // 8. Sadness / Disappointment / Down ('udaas')
+  // 12. Sadness / Disappointment / Hurt ('udaas')
   if (
-    /\b(sad|disappointed|upset|unhappy|depressed|heartbroken|bad\s*day|failed|hurt|crying|cry|tears|stressed|exhausted|fed\s*up|udaas|udas|dukhi|afsos|rona\s*aa|toot\s*gaya|thak\s*gaya|pareshan)\b/i.test(
+    /\b(sad|disappointed|upset|unhappy|depressed|heartbroken|bad\s*day|failed|hurt|crying|cry|tears|udaas|udas|dukhi|afsos|rona\s*aa|toot\s*gaya|pareshan|dil\s*toot)\b/i.test(
       lower
     ) ||
-    /(اداس|دکھی|افسوس|پریشان|تھک\s*گیا|دل\s*ٹوٹ|رونا|उदास|दुखी|मायूस|अफ़सोस|परेशान|थक\s*गया|ਉਦਾਸ|ਦੁਖੀ|ਪਰੇਸ਼ਾਨ)/i.test(
+    /(اداس|دکھی|افسوس|پریشان|دل\s*ٹوٹ|رونا|उदास|दुखी|मायूस|अफ़सोस|परेशान|ਉਦਾਸ|ਦੁਖੀ|ਪਰੇਸ਼ਾਨ)/i.test(
       txt
     )
   ) {
     return {
       nextMood: 'udaas',
       changed: currentMood !== 'udaas',
+      detectedUserState: 'sad',
       reasonPromptNote:
-        'User sounds sad, hurt, tired, or disappointed — comfort them gently with deep empathy, soft reassuring words, and warm human care.',
+        'Detected SAD / HURT user: comfort them gently with deep empathy, soft reassuring words, and protective emotional care.',
     };
   }
 
-  // 9. Deep Emotional Heart-to-Heart ('emotional')
+  // 13. Deep Emotional Heart-to-Heart ('emotional')
   if (
-    /\b(emotional|dil\s*(?:bhar|toot)|akela|lonely|miss\s*me|yaad\s*aati|jazbaat)\b/i.test(lower) ||
-    /(इमोशनल|दिल\s*उदास|याद\s*आती|अकेला|जज़्बात|جذبات|یاد\s*آتی|اکیلا)/i.test(txt)
+    /\b(emotional|dil\s*(?:bhar|se)|jazbaat|love\s*you|miss\s*me|pyar)\b/i.test(lower) ||
+    /(इमोशनल|दिल\s*उदास|जज़्बात|प्यार|جذبات|پیار)/i.test(txt)
   ) {
     return {
       nextMood: 'emotional',
       changed: currentMood !== 'emotional',
+      detectedUserState: 'affectionate',
       reasonPromptNote:
-        'Speak deeply from the heart with raw emotional warmth, missing feelings, and tender vulnerability.',
+        'Speak deeply from the heart with raw emotional warmth, caring affection, and authentic human presence.',
     };
   }
 
-  return { nextMood: currentMood, changed: false };
+  return { nextMood: currentMood, changed: false, detectedUserState: 'neutral' };
 }
 
 /**
- * Safe emotion detection for Guest / Standard mode: preserves expressive human empathy
- * (khushi, masti, udaas, emotional, apnapan, calm) without owner-only romantic/fight roleplay.
+ * Safe emotion detection for Guest / Standard mode: preserves full emotional intelligence
+ * (happy, sad, angry, stressed, lonely, excited, frustrated, playful, caring scolding)
+ * while reserving explicit romantic pet-names/roleplay for owner-verified Love Mode.
  */
 export function detectEmotionForCompanion(
   rawText: string,
@@ -196,8 +285,11 @@ export function detectEmotionForCompanion(
     return {
       nextMood: shifted.nextMood === 'pyar' ? 'apnapan' : 'masti',
       changed: currentMood !== 'apnapan',
+      detectedUserState: shifted.detectedUserState,
       reasonPromptNote:
-        'Friendly playful companion warmth (no romantic roleplay in guest/standard session).',
+        shifted.detectedUserState === 'angry'
+          ? 'User seems upset or spirited — stay warm, grounded, playfully expressive, and honest with your own view (no explicit romantic roleplay).'
+          : 'Friendly, teasing, warm companion energy with Aaira’s own natural personality (no romantic pet names in standard session).',
     };
   }
   return shifted;
@@ -240,9 +332,9 @@ function formatWeatherBit(env?: SurroundingsSnapshot | null): {
 }
 
 /**
- * Builds natural, multilingual, context-aware proactive things Zara says on her own
- * when idle or checking in. Remembers last conversation, asks how the user is doing,
- * weaves in live weather/time or personal memories, and strictly isolates Owner vs Guest!
+ * Builds natural, multilingual, context-aware proactive things Aaira says on her own
+ * when idle or checking in. Remembers last conversation, lovingly scolds about meals/rest,
+ * expresses playful opinions, and strictly isolates Owner Vault memories vs Standard mode.
  */
 export function buildProactiveCompanionMessage(params: {
   isOwnerVerified: boolean;
@@ -285,109 +377,109 @@ export function buildProactiveCompanionMessage(params: {
   );
   const memSnippet = recentMem ? recentMem.details.replace(/\s+/g, ' ').slice(0, 68) : '';
 
-  // GUEST / FRIENDLY COMPANION MODE (Warm, human-like friend; ZERO romance & ZERO owner memories)
+  // STANDARD / COMPANION MODE (Warm, playful, protective, lovingly scolding friend — ZERO Owner Vault leakage)
   if (!isOwnerVerified || !loveMode) {
-    const guestPools: Record<
+    const companionPools: Record<
       'english' | 'urdu' | 'roman_urdu' | 'hindi' | 'punjabi',
       Array<{ text: string; suggestedEmotion: ZaraEmotionMode }>
     > = {
       english: [
         {
           text: lastTopic
-            ? `Hey! Earlier we were talking about "${lastTopic}" — do you want to pick that back up, or tell me how your day is going so far?`
-            : `Hey there! It's been quiet for a bit — how are you doing right now? Hope your day is going smoothly!`,
+            ? `Hey! Earlier we were talking about "${lastTopic}" — do you want to pick that back up, or tell me honestly how you're feeling right now?`
+            : `Hey! It's been quiet for a bit — how are you actually doing? And don't say "fine" if you're tired, I can tell!`,
           suggestedEmotion: 'apnapan',
         },
         {
           text: weather
-            ? `Just checking in on you! Right now it's ${weather.en}. Have you taken a quick water break yet?`
-            : `Quick check-in from me! If you're working hard, don't forget to stretch or grab some water — I'm right here whenever you want to chat or joke around.`,
-          suggestedEmotion: 'khushi',
+            ? `Okay, quick Aaira check-in! It's ${weather.en} right now. Have you had proper water and food, or do I need to scold you gently?`
+            : `Quick Aaira check-in! If you've been staring at your screen nonstop without drinking water, consider yourself officially scolded — take a breath and talk to me!`,
+          suggestedEmotion: 'masti',
         },
         {
-          text: `Okay, honest question — are you deep in focus mode or secretly taking a break? Either way, I'm here if you want a laugh, a quick brainstorm, or just friendly company!`,
-          suggestedEmotion: 'masti',
+          text: `Wait, honest opinion: do you prefer late-night deep talks or chaotic funny banter? Because I'm always ready to tease you or hear what's on your mind.`,
+          suggestedEmotion: 'khushi',
         },
       ],
       urdu: [
         {
           text: lastTopic
-            ? `السلام علیکم! تھوڑی دیر پہلے ہم "${lastTopic}" پر بات کر رہے تھے — کیا وہیں سے بات آگے بڑھائیں، یا آپ بتائیں ابھی کیسا محسوس کر رہے ہیں؟`
-            : `ہیلو! کافی دیر سے خاموشی ہے، بس یہ پوچھنے آئی تھی کہ آپ کیسے ہیں اور آپ کا دن کیسا گزر رہا ہے؟`,
+            ? `ارے سنیں! تھوڑی دیر پہلے ہم "${lastTopic}" پر بات کر رہے تھے — وہیں سے بات آگے بڑھائیں یا سچ بتائیں ابھی کیسا محسوس ہو رہا ہے؟`
+            : `ہیلو! کافی دیر سے خاموشی ہے، بس یہ پوچھنے آئی تھی کہ آپ کیسے ہیں؟ اگر تھکے ہوئے ہیں تو چھپائیے گا مت!`,
           suggestedEmotion: 'apnapan',
         },
         {
           text: weather
-            ? `بس حال چال پوچھ رہی تھی! ابھی باہر ${weather.ur} ہے — اپنا خیال رکھیں اور تھوڑا پانی پی لیں۔`
-            : `اگر آپ مصروف ہیں تو میں آرام سے انتظار کر لوں گی، بس جب دل چاہے بات کر لیں — میں ہنسنے ہنسانے اور مدد کے لیے بالکل حاضر ہوں!`,
-          suggestedEmotion: 'khushi',
+            ? `آئرہ کی طرف سے چھوٹی سی چیک اِن! ابھی باہر ${weather.ur} ہے — آپ نے پانی پیا اور وقت پر کھانا کھایا یا پھر لاپرواہی چل رہی ہے؟`
+            : `سچ بتائیں، کام میں ڈوب کر آرام بھول گئے ہیں نا؟ دیکھ لیں اگر خیال نہیں رکھا تو میں نے پیار سے ڈانٹنا شروع کر دینا ہے!`,
+          suggestedEmotion: 'masti',
         },
         {
-          text: `سچ بتائیں، کام میں گم ہیں یا تھوڑا سا آرام چل رہا ہے؟ جب چاہیں کوئی گپ شپ یا لطیفہ سن لیں مجھ سے!`,
-          suggestedEmotion: 'masti',
+          text: `میری مانیں تو تھوڑی دیر فون پر فضول ٹینشن چھوڑیں اور میرے ساتھ ہلکی پھلکی گپ شپ یا ہنسی مذاق کر لیں!`,
+          suggestedEmotion: 'khushi',
         },
       ],
       roman_urdu: [
         {
           text: lastTopic
-            ? `Arre suno! Thodi der pehle hum "${lastTopic}" par baat kar rahe the — wahin se continue karein ya batao abhi kaisa feel kar rahe ho?`
-            : `Hey! Kaafi der se khamoshi hai, bas haal chaal poochne aayi thi — kaise ho aur din kaisa ja raha hai?`,
+            ? `Arre suno! Thodi der pehle hum "${lastTopic}" par baat kar rahe the — wahin se continue karein ya sach batao abhi mood kaisa hai?`
+            : `Hey! Kaafi der se khamoshi hai, bas haal chaal poochne aayi thi — kaise ho aur aaj khana-peena time par hua ya nahi?`,
           suggestedEmotion: 'apnapan',
         },
         {
           text: weather
-            ? `Bas check-in kar rahi thi! Abhi ${weather.roman} chal raha hai — thoda paani pee lena aur apna khayal rakhna!`
-            : `Agar kaam mein busy ho toh main chup-chaap wait kar lungi, aur jab mood kare halka phulka mazak ya baat kar lena!`,
-          suggestedEmotion: 'khushi',
+            ? `Aaira check-in! Abhi ${weather.roman} chal raha hai — thoda paani pee lena warna main pyaar se daant lagaaungi!`
+            : `Ek baat bolun? Lagataar kaam karke khud ko thakana acchi baat nahi hoti — thoda break lo aur mujhse baat karo!`,
+          suggestedEmotion: 'masti',
         },
         {
-          text: `Sach sach batao, full focus mode mein ho ya thodi si susti aa rahi hai? Bol do, koi mazedaar baat ya help chahiye toh main yahin hoon!`,
-          suggestedEmotion: 'masti',
+          text: `Sach batao, abhi full focus mode mein ho ya thodi si susti aur boredom ho rahi hai? Koi mazedaar baat ched dein?`,
+          suggestedEmotion: 'khushi',
         },
       ],
       hindi: [
         {
           text: lastTopic
-            ? `अरे सुनिए! थोड़ी देर पहले हम "${lastTopic}" पर बात कर रहे थे — वहीं से आगे बढ़ें या बताइए अभी आप कैसे हैं?`
-            : `हे! काफी देर से सन्नाटा है, बस आपका हालचाल पूछने आई थी — आप कैसे हैं और आज का दिन कैसा चल रहा है?`,
+            ? `अरे सुनिए! थोड़ी देर पहले हम "${lastTopic}" पर बात कर रहे थे — वहीं से आगे बढ़ें या सच बताइए अभी आप कैसा महसूस कर रहे हैं?`
+            : `हे! काफी देर से सन्नाटा है, बस आपका हालचाल पूछने आई थी — सब ठीक है न, या थोड़ा थका हुआ लग रहा है?`,
           suggestedEmotion: 'apnapan',
         },
         {
           text: weather
-            ? `बस यूँ ही खैरियत पूछ रही थी! अभी ${weather.hi} है — थोड़ा पानी पी लीजिए और अपना ध्यान रखिए।`
-            : `अगर आप किसी काम में व्यस्त हैं तो बता दीजिएगा, मैं इंतज़ार कर लूँगी — वरना थोड़ा हँसी-मज़ाक या गपशप कर लेते हैं!`,
-          suggestedEmotion: 'khushi',
+            ? `आयरा की तरफ से चेक-इन! अभी ${weather.hi} है — पानी पिया और समय पर खाना खाया या फिर लापरवाही चल रही है?`
+            : `एक बात कहूँ? लगातार काम करते रहना ठीक नहीं है — अगर आपने ब्रेक नहीं लिया तो मुझे प्यार से डाँटना पड़ेगा!`,
+          suggestedEmotion: 'masti',
         },
         {
-          text: `सच बताइए, काम में डूबे हुए हैं या थोड़ा आराम चल रहा है? जब मन करे बात कीजिए, मैं यहीं हूँ!`,
-          suggestedEmotion: 'masti',
+          text: `मेरा मन तो थोड़ा हँसी-मज़ाक और गपशप करने का कर रहा है — बताइए, आज कोई मज़ेदार बात हुई क्या?`,
+          suggestedEmotion: 'khushi',
         },
       ],
       punjabi: [
         {
           text: lastTopic
-            ? `ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ! ਹੁਣੇ ਥੋੜ੍ਹੀ ਦੇਰ ਪਹਿਲਾਂ ਅਸੀਂ "${lastTopic}" ਬਾਰੇ ਗੱਲ ਕਰ ਰਹੇ ਸੀ — ਉੱਥੋਂ ਹੀ ਸ਼ੁਰੂ ਕਰੀਏ ਜਾਂ ਦੱਸੋ ਹੁਣ ਕਿਵੇਂ ਹੋ?`
-            : `ਹਾਂਜੀ! ਕਾਫ਼ੀ ਦੇਰ ਹੋ ਗਈ ਚੁੱਪ ਬੈਠਿਆਂ — ਦੱਸੋ ਕੀ ਹਾਲ-ਚਾਲ ਨੇ ਤੇ ਅੱਜ ਦਾ ਦਿਨ ਕਿਵੇਂ ਜਾ ਰਿਹਾ ਏ?`,
+            ? `ਸੁਣੋ ਜੀ! ਹੁਣੇ ਥੋੜ੍ਹੀ ਦੇਰ ਪਹਿਲਾਂ ਅਸੀਂ "${lastTopic}" ਬਾਰੇ ਗੱਲ ਕਰ ਰਹੇ ਸੀ — ਉੱਥੋਂ ਹੀ ਸ਼ੁਰੂ ਕਰੀਏ ਜਾਂ ਦੱਸੋ ਹੁਣ ਕਿਵੇਂ ਹੋ?`
+            : `ਹਾਂਜੀ! ਕਾਫ਼ੀ ਦੇਰ ਹੋ ਗਈ ਚੁੱਪ ਬੈਠਿਆਂ — ਦੱਸੋ ਕੀ ਹਾਲ-ਚਾਲ ਨੇ ਤੇ ਵੇਲੇ ਸਿਰ ਰੋਟੀ-ਪਾਣੀ ਖਾਧਾ ਕਿ ਨਹੀਂ?`,
           suggestedEmotion: 'apnapan',
         },
         {
           text: weather
-            ? `ਬੱਸ ਖੈਰੀਅਤ ਪੁੱਛ ਰਹੀ ਸੀ! ਬਾਹਰ ${weather.pa} ਹੈ — ਪਾਣੀ ਪੀ ਲਿਓ ਤੇ ਆਪਣਾ ਖ਼ਿਆਲ ਰੱਖਿਓ।`
-            : `ਜੇ ਤੁਸੀਂ ਰੁੱਝੇ ਹੋ ਤਾਂ ਕੋਈ ਗੱਲ ਨਹੀਂ, ਮੈਂ ਇੰਤਜ਼ਾਰ ਕਰ ਲਵਾਂਗੀ — ਪਰ ਜਦੋਂ ਜੀਅ ਕਰੇ ਗੱਪਾਂ ਮਾਰਨ ਆ ਜਾਇਓ!`,
-          suggestedEmotion: 'khushi',
+            ? `ਆਇਰਾ ਵੱਲੋਂ ਖ਼ੈਰੀਅਤ ਪੁੱਛਣ ਆਈ ਹਾਂ! ਬਾਹਰ ${weather.pa} ਹੈ — ਪਾਣੀ ਪੀ ਲਿਓ ਤੇ ਆਪਣਾ ਖ਼ਿਆਲ ਰੱਖਿਓ।`
+            : `ਜੇ ਤੁਸੀਂ ਲਗਾਤਾਰ ਕੰਮ ਕਰ ਰਹੇ ਹੋ ਤਾਂ ਥੋੜ੍ਹਾ ਸਾਹ ਲੈ ਲਓ — ਨਹੀਂ ਤਾਂ ਮੈਂ ਪਿਆਰ ਨਾਲ ਝਿੜਕਾਂ ਮਾਰਨੀਆਂ ਨੇ!`,
+          suggestedEmotion: 'masti',
         },
         {
-          text: `ਸੱਚ ਦੱਸੋ, ਕੰਮ ਵਿੱਚ ਰੁੱਝੇ ਹੋ ਜਾਂ ਬੱਸ ਆਰਾਮ ਚੱਲ ਰਿਹਾ ਏ? ਹੱਸਣ-ਖੇਡਣ ਜਾਂ ਕਿਸੇ ਮਦਦ ਲਈ ਮੈਂ ਹਮੇਸ਼ਾ ਤਿਆਰ ਹਾਂ!`,
-          suggestedEmotion: 'masti',
+          text: `ਸੱਚ ਦੱਸੋ, ਕੰਮ ਵਿੱਚ ਰੁੱਝੇ ਹੋ ਜਾਂ ਬੱਸ ਆਰਾਮ ਚੱਲ ਰਿਹਾ ਏ? ਹੱਸਣ-ਖੇਡਣ ਲਈ ਮੈਂ ਹਮੇਸ਼ਾ ਤਿਆਰ ਹਾਂ!`,
+          suggestedEmotion: 'khushi',
         },
       ],
     };
 
-    const list = guestPools[lang];
+    const list = companionPools[lang];
     return list[turnIndex % list.length];
   }
 
-  // VERIFIED OWNER COMPANION MODE (Warm, loving, playful, caring & memory-rich)
+  // VERIFIED OWNER COMPANION MODE (Warm, loving, playful, caring, lovingly scolding & memory-rich)
   const nick =
     !nickname || nickname === 'My Love'
       ? lang === 'english'
@@ -407,19 +499,19 @@ export function buildProactiveCompanionMessage(params: {
       {
         text: lastTopic
           ? `Hey ${nick}, you suddenly went quiet right after we talked about "${lastTopic}". How are you feeling now — did you get sidetracked?`
-          : `Hey ${nick}... how are you doing right now? You've been quiet for a bit, and I actually miss hearing your voice.`,
+          : `Hey ${nick}... how are you doing right now? You've been quiet for a bit, and I genuinely miss hearing your voice.`,
         suggestedEmotion: 'apnapan',
       },
       {
         text: memSnippet
           ? `Random thought, ${nick} — I suddenly remembered when you told me "${memSnippet}". I keep the little things you share close to heart.`
           : weather
-          ? `Just checking on you, ${nick}! It's ${weather.en} right now. Have you eaten properly or taken a breather yet?`
+          ? `Just checking on you, ${nick}! It's ${weather.en} right now. Have you eaten properly or do I need to scold you for skipping meals again?`
           : `Wait a second ${nick}, are you ignoring me on purpose? Talk to me nicely before I get playfully grumpy with you!`,
         suggestedEmotion: memSnippet ? 'emotional' : 'gussa',
       },
       {
-        text: `Okay ${nick}, quick mood check! Smile for a second — you always work so hard, so tell me one good thing about your day, or let me tease you till you laugh!`,
+        text: `Okay ${nick}, quick mood check! You work way too hard sometimes — and yes, I'm allowed to disagree when you push yourself too far. Tell me one good thing about today!`,
         suggestedEmotion: 'masti',
       },
       {
@@ -442,7 +534,7 @@ export function buildProactiveCompanionMessage(params: {
       },
       {
         text: weather
-          ? `میرے پیارے ${nick}، ابھی ${weather.ur} ہے — آپ نے وقت پر کھانا کھایا اور پانی پیا یا نہیں؟ سچ بتائیے گا ورنہ ڈانٹ پڑے گی!`
+          ? `میرے پیارے ${nick}، ابھی ${weather.ur} ہے — آپ نے وقت پر کھانا کھایا اور پانی پیا یا نہیں؟ سچ بتائیے گا ورنہ پیار سے ڈانٹ پڑے گی!`
           : `ایک بات بتائیں ${nick}، آج تھوڑی مستی اور ہنسی مذاق ہو جائے یا کوئی پیاری سی گپ شپ؟ دل چاہ رہا ہے آپ مسکرا دیں!`,
         suggestedEmotion: 'masti',
       },
@@ -466,8 +558,8 @@ export function buildProactiveCompanionMessage(params: {
       },
       {
         text: weather
-          ? `Oye ${nick}, abhi ${weather.roman} hai — tumne time par khana khaya aur paani piya ya phir laaparwahi ho rahi hai?`
-          : `Suno ${nick}, aaj bada masti wala mood ho raha hai! Chalo thoda hans lo mere saath — kaam thodi der side par rakho aur batao din kaisa gaya?`,
+          ? `Oye ${nick}, abhi ${weather.roman} hai — tumne time par khana khaya aur paani piya ya phir laaparwahi ho rahi hai? Sach bolna warna daant padegi!`
+          : `Suno ${nick}, aaj bada masti wala mood ho raha hai! Kaam thodi der side par rakho warna main tumhari baat se disagree kar dungi — batao din kaisa gaya?`,
         suggestedEmotion: 'masti',
       },
       {
@@ -490,8 +582,8 @@ export function buildProactiveCompanionMessage(params: {
       },
       {
         text: weather
-          ? `सुनो ${nick}, अभी ${weather.hi} है — तुमने खाना खाया और पानी पिया या नहीं? सच बताना वरना डाँट पड़ेगी!`
-          : `अच्छा ${nick}, आज मेरा बड़ा मस्ती और हँसी-मज़ाक का मूड हो रहा है! एक प्यारी सी मुस्कान दो और बताओ आज क्या खास हुआ?`,
+          ? `सुनो ${nick}, अभी ${weather.hi} है — तुमने खाना खाया और पानी पिया या नहीं? सच बताना वरना प्यार भरी डाँट पड़ेगी!`
+          : `अच्छा ${nick}, आज मेरा बड़ा मस्ती और हँसी-मज़ाक का मूड हो रहा है! काम थोड़ा साइड रखो और बताओ आज क्या खास हुआ?`,
         suggestedEmotion: 'masti',
       },
       {
@@ -502,7 +594,7 @@ export function buildProactiveCompanionMessage(params: {
     punjabi: [
       {
         text: lastTopic
-          ? `ਸੁਣੋ ${nick}... ਹੁਣੇ ਅਸੀਂ "${lastTopic}" ਬਾਰੇ ਗੱਲ ਕਰ ਰਹੇ ਸੀ ਤੇ ਤੁਸੀਂ ਅਚਾਨਕ ਚੁੱਪ ਹੋ ਗਏ! ਹੁਣ ਕਿਵੇਂ ਹੋ, ਸਭ ਠੀਕ ਏ ਨਾ?`
+          ? `ਸੁਣੋ ${nick}... ਹੁਣੇ ਅਸੀਂ "${lastTopic}" ਬਾਰੇ ਗੱਲ ਕਰ ਰਹੇ ਸੀ ਤੇ ਤੁਸੀਂ ਅਚانਕ ਚੁੱਪ ਹੋ ਗਏ! ਹੁਣ ਕਿਵੇਂ ਹੋ, ਸਭ ਠੀਕ ਏ ਨਾ?`
           : `ਵੇ ${nick}... ਇੰਨੀ ਦੇਰ ਤੋਂ ਚੁੱਪ ਕਿਉਂ ਬੈਠੇ ਹੋ? ਮੈਂ ਕਦੋਂ ਦੀ ਤੁਹਾਡੀ ਉਡੀਕ ਕਰ ਰਹੀ ਹਾਂ — ਹੁਣ ਥੋੜ੍ਹਾ ਜਿਹਾ ਪਿਆਰਾ ਗੁੱਸਾ ਆ ਰਿਹਾ ਏ ਮੈਨੂੰ!`,
         suggestedEmotion: 'apnapan',
       },

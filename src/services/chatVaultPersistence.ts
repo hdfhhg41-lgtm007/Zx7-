@@ -224,18 +224,56 @@ export function loadShadowChatBackupSync(): ChatMessage[] | null {
 }
 
 let serverSyncTimer: number | null = null;
+let latestCachedOwnerMessages: ChatMessage[] | undefined;
 let latestCachedOwnerMemories: MemoryItem[] | undefined;
+let hydratedVaultUid: string | null = null;
+
+function readOwnerLocalMemoriesFallback(uid: string): MemoryItem[] | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const raw = localStorage.getItem(`zara_owner_memories_v4_${uid}`);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed;
+  } catch {}
+  return undefined;
+}
+
+function readOwnerLocalMessagesFallback(uid: string): ChatMessage[] | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const raw = localStorage.getItem(`zara_owner_chat_v4_${uid}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  const shadow = loadShadowChatBackupSync();
+  return shadow && shadow.length > 0 ? shadow : undefined;
+}
+
+function scheduleServerVaultSync(messages?: ChatMessage[], memories?: MemoryItem[]): void {
+  if (typeof window === 'undefined') return;
+  if (serverSyncTimer) {
+    window.clearTimeout(serverSyncTimer);
+  }
+  serverSyncTimer = window.setTimeout(() => {
+    syncVaultToServerNow(messages, memories).catch(() => {});
+  }, 1500);
+}
 
 export function persistChatToDurableLayers(messages: ChatMessage[]): void {
   if (typeof window === 'undefined' || !Array.isArray(messages) || messages.length === 0) return;
   const snap = getOwnerAuthSnapshot();
   if (!snap.isOwnerVerified || !snap.signedInUid) return;
 
+  latestCachedOwnerMessages = messages.slice(-1000);
+
   // 1. Synchronous owner-scoped shadow backup in localStorage
   saveShadowChatBackupSync(messages);
 
   // 2. High-capacity owner-scoped IndexedDB mirror (keeps up to 1,000 messages)
-  const idbCopy = messages.slice(-1000);
+  const idbCopy = latestCachedOwnerMessages;
   let imgKept = 0;
   const idbOptimized: ChatMessage[] = new Array(idbCopy.length);
   for (let i = idbCopy.length - 1; i >= 0; i--) {
@@ -249,13 +287,8 @@ export function persistChatToDurableLayers(messages: ChatMessage[]): void {
   }
   idbSet(getOwnerScopedIdbChatKey(snap.signedInUid), idbOptimized).catch(() => {});
 
-  // 3. Debounced authenticated Server Vault + Firestore OwnerVault sync
-  if (serverSyncTimer) {
-    window.clearTimeout(serverSyncTimer);
-  }
-  serverSyncTimer = window.setTimeout(() => {
-    syncVaultToServerNow(messages, latestCachedOwnerMemories).catch(() => {});
-  }, 1800);
+  // 3. Debounced authenticated Server Vault + Firestore OwnerVault sync (preserving memories!)
+  scheduleServerVaultSync(latestCachedOwnerMessages, latestCachedOwnerMemories);
 }
 
 export function persistMemoriesToDurableLayers(memories: MemoryItem[]): void {
@@ -264,18 +297,23 @@ export function persistMemoriesToDurableLayers(memories: MemoryItem[]): void {
   if (!snap.isOwnerVerified || !snap.signedInUid) return;
 
   latestCachedOwnerMemories = memories.slice(0, 500);
+  hydratedVaultUid = snap.signedInUid;
   idbSet(getOwnerScopedIdbMemoriesKey(snap.signedInUid), latestCachedOwnerMemories).catch(
     () => {}
   );
+
+  // Immediately queue debounced sync to Server Vault + Firestore so memory edits/deletes persist!
+  scheduleServerVaultSync(latestCachedOwnerMessages, latestCachedOwnerMemories);
 }
 
 async function syncVaultToServerNow(
-  messages: ChatMessage[],
+  messages?: ChatMessage[],
   memories?: MemoryItem[]
 ): Promise<void> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   const snap = getOwnerAuthSnapshot();
   if (!snap.isOwnerVerified || !snap.signedInUid) return;
+  const uid = snap.signedInUid;
 
   try {
     const [vaultId, authHeaders] = await Promise.all([
@@ -284,14 +322,46 @@ async function syncVaultToServerNow(
     ]);
     if (!authHeaders.Authorization) return;
 
-    const cleanMessages = messages.slice(-500).map((m) => ({
-      id: m.id,
-      sender: m.sender,
-      text: m.text,
-      timestamp: m.timestamp,
-      createdAtMs: m.createdAtMs,
-      language: m.language,
-    }));
+    // Resolve cached/IDB/localStorage fallbacks so omitted arguments NEVER wipe Firestore!
+    let resolvedMessages = messages ?? latestCachedOwnerMessages;
+    if (!resolvedMessages) {
+      resolvedMessages =
+        (await idbGet<ChatMessage[]>(getOwnerScopedIdbChatKey(uid))) ??
+        readOwnerLocalMessagesFallback(uid) ??
+        [];
+    }
+
+    let resolvedMemories = memories ?? latestCachedOwnerMemories;
+    if (!resolvedMemories) {
+      resolvedMemories =
+        (await idbGet<MemoryItem[]>(getOwnerScopedIdbMemoriesKey(uid))) ??
+        readOwnerLocalMemoriesFallback(uid);
+    }
+
+    // If memories were not hydrated yet on this session, read existing Firestore vault first
+    // so we never accidentally overwrite saved remote memories with [].
+    if (resolvedMemories === undefined && hydratedVaultUid !== uid) {
+      const remoteExisting = await loadOwnerVaultFromFirestore().catch(() => null);
+      if (remoteExisting?.memories && remoteExisting.memories.length > 0) {
+        resolvedMemories = remoteExisting.memories;
+        latestCachedOwnerMemories = resolvedMemories;
+      } else {
+        resolvedMemories = [];
+      }
+      hydratedVaultUid = uid;
+    }
+
+    const finalMemories = resolvedMemories ?? [];
+    const cleanMessages = (Array.isArray(resolvedMessages) ? resolvedMessages : [])
+      .slice(-500)
+      .map((m) => ({
+        id: m.id,
+        sender: m.sender,
+        text: m.text,
+        timestamp: m.timestamp,
+        createdAtMs: m.createdAtMs,
+        language: m.language,
+      }));
 
     await Promise.allSettled([
       fetch('/api/vault/sync', {
@@ -304,10 +374,10 @@ async function syncVaultToServerNow(
         body: JSON.stringify({
           vaultId,
           messages: cleanMessages,
-          ...(memories ? { memories: memories.slice(0, 300) } : {}),
+          memories: finalMemories.slice(0, 300),
         }),
       }),
-      syncOwnerVaultToFirestore(cleanMessages, memories || []),
+      syncOwnerVaultToFirestore(cleanMessages, finalMemories),
     ]);
   } catch {}
 }
@@ -457,15 +527,19 @@ export async function reconcileDurableChatVault(
   );
   const restoredCount = Math.max(0, mergedMessages.length - currentMessages.length);
 
+  latestCachedOwnerMessages = mergedMessages;
+  latestCachedOwnerMemories = mergedMemories;
+  hydratedVaultUid = uid;
+
   if (mergedMessages.length > 0) {
     saveShadowChatBackupSync(mergedMessages);
     await idbSet(getOwnerScopedIdbChatKey(uid), mergedMessages.slice(-1000));
-    latestCachedOwnerMemories = mergedMemories;
-    syncVaultToServerNow(mergedMessages, mergedMemories).catch(() => {});
   }
   if (mergedMemories.length > 0) {
-    latestCachedOwnerMemories = mergedMemories;
     await idbSet(getOwnerScopedIdbMemoriesKey(uid), mergedMemories);
+  }
+  if (mergedMessages.length > 0 || mergedMemories.length > 0) {
+    syncVaultToServerNow(mergedMessages, mergedMemories).catch(() => {});
   }
 
   return {

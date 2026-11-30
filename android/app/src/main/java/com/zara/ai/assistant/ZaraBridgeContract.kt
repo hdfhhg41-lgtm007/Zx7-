@@ -15,7 +15,7 @@ object ZaraBridgeContract {
     const val KEY_PRO_TIER_SKU = "pro_tier_sku"
     const val KEY_PRO_PURCHASE_TOKEN = "pro_purchase_token"
 
-    const val DEFAULT_WAKE_PHRASE = "hey zara"
+    const val DEFAULT_WAKE_PHRASE = "hey aaira"
     const val DEFAULT_ZARA_URL = "https://ais-pre-qfebbx4373mpl6gv6xf3bh-147569699588.asia-southeast1.run.app"
 
     const val SKU_PRO_MONTHLY = "zara_pro_monthly"
@@ -54,7 +54,8 @@ object ZaraBridgeContract {
 
     fun getWakePhrase(context: Context): String {
         val raw = prefs(context).getString(KEY_WAKE_WORD_PHRASE, DEFAULT_WAKE_PHRASE)
-        return raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: DEFAULT_WAKE_PHRASE
+        val clean = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: DEFAULT_WAKE_PHRASE
+        return if (clean == "hey zara") DEFAULT_WAKE_PHRASE else clean
     }
 
     fun getAssistantLanguage(context: Context): String {

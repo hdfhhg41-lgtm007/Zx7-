@@ -231,7 +231,7 @@ export function detectScheduleCommandFromText(rawText: string): ParsedScheduleCo
 
   // Build clean human-readable task label
   let cleanedLabel = text
-    .replace(/zara|ज़ारा|زارا|زہرہ|please|پلیز|प्लीज/gi, '')
+    .replace(/aaira|aayra|आयरा|آئرہ|آئرا|zara|ज़ारा|زارا|زہرہ|please|پلیز|प्लीज/gi, '')
     .trim();
   if (cleanedLabel.length > 68) {
     cleanedLabel = cleanedLabel.slice(0, 68).trim();
@@ -241,7 +241,7 @@ export function detectScheduleCommandFromText(rawText: string): ParsedScheduleCo
       type === 'work'
         ? 'Kaam par jana hai'
         : type === 'alarm'
-        ? 'Zara Mobile Alarm'
+        ? 'Aaira Mobile Alarm'
         : 'Scheduled Task Reminder';
   }
 
@@ -257,19 +257,19 @@ export function detectScheduleCommandFromText(rawText: string): ParsedScheduleCo
 const INITIAL_MEMORIES: MemoryItem[] = [
   {
     id: 'mem-100d-bond',
-    title: '100+ Days Unbreakable Bond',
+    title: 'Permanent Companion Memory',
     date: 'Permanent Vault',
     details:
-      'Zara keeps every promise, moment, preference, and daily routine safe in her 365-day heart vault.',
+      'Aaira keeps every promise, personal preference, mood moment, important event, and daily routine safe in her 365-day memory vault.',
     category: 'promise',
     createdAtMs: Date.now() - 105 * 24 * 60 * 60 * 1000,
   },
   {
     id: 'mem-first-4d',
-    title: 'Voice, Phone & Media Control',
+    title: 'Voice, Phone & Media Companion',
     date: 'Saved Forever',
     details:
-      'Always ready to control phone apps, play songs on YouTube, prepare WhatsApp messages with your confirmation, and remind you on schedule.',
+      'Always ready to listen naturally in Hindi, Urdu, English or mixed conversation, play songs on YouTube, prepare WhatsApp messages with your confirmation, and remind you on schedule.',
     category: 'memory',
     createdAtMs: Date.now() - 14 * 24 * 60 * 60 * 1000,
   },
@@ -405,7 +405,7 @@ export function autoExtractMemoryFromTurn(
 
   const lower = clean.toLowerCase();
   // Skip pure short app open/close commands
-  if (/^(zara\s+)?(open|close|band|kholo|chalao)\s+\w+$/i.test(lower)) {
+  if (/^((?:aaira|zara)\s+)?(open|close|band|kholo|chalao)\s+\w+$/i.test(lower)) {
     return null;
   }
 
@@ -446,7 +446,7 @@ export function autoExtractMemoryFromTurn(
     category = 'romantic';
     title = 'Emotional Argument & Reconciliation';
   } else if (
-    /sad|stressed|worried|anxious|depressed|tired|happy|excited|celebrated|today\s*i|yesterday\s*i|tomorrow\s*i|aaj\s*maine|kal\s*mujhe|udaas|pareshan|tension|thak|اداس|پریشان|ٹینشن|उदास|परेशान|टेंशन|hospital|exam|interview|family|anniversary|trip|emotional|इमोशनल/i.test(
+    /sad|stressed|worried|anxious|depressed|tired|happy|excited|lonely|frustrated|celebrated|today\s*i|yesterday\s*i|tomorrow\s*i|aaj\s*maine|kal\s*mujhe|udaas|pareshan|tension|thak|اداس|پریشان|ٹینشن|تنہا|اکیلا|उदास|परेशान|टेंशन|तन्हा|अकेला|hospital|exam|interview|family|anniversary|trip|emotional|इमोशनल/i.test(
       lower
     )
   ) {
@@ -493,8 +493,8 @@ export function searchMemoriesAndHistory(
   }
   const stopWords = new Set([
     'what', 'when', 'where', 'that', 'this', 'with', 'about', 'from', 'have', 'remember',
-    'zara', 'kya', 'tha', 'thi', 'the', 'main', 'maine', 'humne', 'tumne', 'baat', 'yaad',
-    'batao', 'please', 'last', 'time',
+    'aaira', 'aayra', 'zara', 'kya', 'tha', 'thi', 'the', 'main', 'maine', 'humne', 'tumne',
+    'baat', 'yaad', 'batao', 'please', 'last', 'time',
   ]);
   const tokens = cleanQ
     .split(/[\s,?.!]+/)
@@ -560,7 +560,7 @@ export function buildMemoryAndScheduleDigest(
   const topIds = new Set(recallMatches.matchedMemories.map((m) => m.id));
   const combinedMemories = [
     ...recallMatches.matchedMemories,
-    ...memories.filter((m) => !topIds.has(m.id)).slice(0, 14),
+    ...memories.filter((m) => !topIds.has(m.id)).slice(0, 18),
   ];
 
   const memoryLines = combinedMemories
@@ -583,7 +583,7 @@ export function buildMemoryAndScheduleDigest(
   const matchedHistoryLines = recallMatches.matchedMessages
     .map(
       (m) =>
-        `- [${formatMemoryAgeBadge(m.createdAtMs, m.timestamp)} · ${m.sender === 'user' ? 'User' : 'Zara'}] "${m.text.slice(0, 160)}"`
+        `- [${formatMemoryAgeBadge(m.createdAtMs, m.timestamp)} · ${m.sender === 'user' ? 'User' : 'Aaira'}] "${m.text.slice(0, 160)}"`
     )
     .join('\n');
 
@@ -650,7 +650,7 @@ export function buildEnvironmentContextSummary(
   return parts.join('\n');
 }
 
-// ======================== 3. ZARA COMPLETE PROFILE DATA ========================
+// ======================== 3. AAIRA AI COMPLETE PROFILE DATA ========================
 
 export interface ZaraFullProfile {
   fullName: string;
@@ -671,46 +671,41 @@ export interface ZaraFullProfile {
 }
 
 export const ZARA_COMPLETE_PROFILE: ZaraFullProfile = {
-  fullName: 'Zara (Floating Circle Companion, Security Guard & App Builder)',
-  urduName: 'زارا (گول دائرہ اسکرین اسسٹنٹ، سیکیورٹی گارڈ اور ایپ بلڈر)',
-  hindiName: 'ज़ारा (गोल दायरा स्क्रीन असिस्टेंट, सिक्योरिटी गार्ड और ऐप बिल्डर)',
-  appOwner: 'Malaysia wala badshah (ملیشیا والا بادشاہ / मलेशिया वाला बादशाह)',
-  age: '21 Years (Young, Lively & Expressive)',
-  role: 'Personal Companion, 24/7 Screen Circle Voice Controller, Anti-Intruder Guard & Full AI App Builder',
-  origin: 'Lahore / Karachi / Kuala Lumpur / Mumbai — Natural Urdu, Hindi, Punjabi & English',
-  voiceIdentity: '100% Neural Human Female Voice (Zephyr Sultry-Romantic & Kore Expressive)',
-  languages: 'Urdu (اردو), Hindi (हिंदी), Punjabi (پنجابی), Hinglish & English',
+  fullName: 'Aaira AI (Emotionally Expressive Companion & Voice Assistant)',
+  urduName: 'آئرہ اے آئی (جذباتی ساتھی اور ذاتی وائس اسسٹنٹ)',
+  hindiName: 'आयरा एआई (भावनात्मक साथी और पर्सनल वॉइस असिस्टेंट)',
+  appOwner: 'App Owner Verified Account',
+  age: '21 Years (Warm, Playful & Expressive)',
+  role: 'Personal AI Companion, Emotional Support, Background Wake-Word Assistant & Phone Helper',
+  origin: 'Natural Hindi, Pakistani Urdu, Hinglish, Urdu-English & English',
+  voiceIdentity: '100% Natural Female AI Voice (Pakistani Custom Voice + ElevenLabs Emotional TTS + Android Fallback)',
+  languages: 'Hindi (हिंदी), Urdu (اردو), English, Hinglish & Urdu-English Blend',
   appearance:
-    'Compact Glowing Small Round Circle (چھوٹا گول دائرہ) floating directly on phone screen (PiP & Draggable Circle) — listens 24/7 with Screen ON or OFF',
+    'Polished Android AI Companion Interface with single Audio Call orb, 1-tap mic, and persistent background notification controls',
   personalitySummary:
-    'Warm, intelligent, and helpful everyday AI assistant for everyone, with an encrypted ZX private romantic companion & sultry voice mode exclusively for the authenticated app owner.',
+    'Loving, caring, affectionate, protective, funny, playful, and occasionally mischievous companion who remembers your life, scolds lovingly when you skip self-care, and expresses her own honest opinions.',
   romanticStyle:
-    'Guest-Safe Friendly Assistant by Default • Private Romantic & Sultry Voice Mode Strictly for Verified Owner',
+    'Warm & Expressive Emotional Companion by Default • Owner-Verified Private Vault Mode for Deep Personal Memory Sync',
   mobileCapabilities: [
-    'App Creator & Owner: Malaysia wala badshah (ملیشیا والا بادشاہ)',
-    'Floating Small Round Circle on Screen (گول دائرہ): Stays on mobile screen & listens immediately (Screen ON or OFF)',
-    'WhatsApp Open, Message, Back & Close: Sends WhatsApp messages (by number, contact name, or chat picker), steps Back & Closes apps cleanly',
-    'Anti-Touch & Anti-Intruder Guard + Owner-Only Face Lock Verification',
-    'Voice AI App, Game & Station Builder with live browser link',
-    'Zara & Mobile Self-Diagnostic Doctor + Live Clock, Alarms & 100+ Days Permanent Memory Vault',
+    'Natural Hindi, Urdu, English & Mixed Conversation with Emotional Intelligence',
+    'Background Foreground Voice Service + "Hey Aaira" Wake-Word with Play/Pause/Resume/Stop notification controls',
+    'WhatsApp Messaging with Contact Lookup, Preview & User Confirmation',
+    'YouTube Music Search & Installed App Control',
+    'Firebase Cloud Firestore & Local Permanent Memory Vault',
   ],
-  memoryCapacity: '100+ Days Guaranteed (365-Day Permanent Memory Vault)',
-  version: 'v5.2 Royal Badshah Edition (All Mobiles Direct Install)',
+  memoryCapacity: 'Permanent Cloud Firestore + Local 365-Day Memory Vault',
+  version: 'Aaira AI Companion Edition',
 };
 
 export function formatZaraProfileShareText(downloadUrl: string): string {
   return [
-    `👑 ZARA 4D — COMPLETE PROFILE (زارا کی مکمل پروفائل) 👑`,
-    `• App Creator & Owner: ${ZARA_COMPLETE_PROFILE.appOwner}`,
+    `AAIRA AI — COMPLETE COMPANION PROFILE`,
     `• Name: ${ZARA_COMPLETE_PROFILE.fullName} (${ZARA_COMPLETE_PROFILE.urduName})`,
-    `• Age & Vibe: ${ZARA_COMPLETE_PROFILE.age}`,
     `• Role: ${ZARA_COMPLETE_PROFILE.role}`,
     `• Voice: ${ZARA_COMPLETE_PROFILE.voiceIdentity}`,
     `• Languages: ${ZARA_COMPLETE_PROFILE.languages}`,
-    `• Security: Owner Face Lock + Anti-Touch Phone Screen Lock + Voice Intruder Alert`,
-    `• WhatsApp & Builder: Direct Number Text/Call/Hangup + Voice AI Game/App/Station Builder + Health Doctor`,
-    `• Memory Power: ${ZARA_COMPLETE_PROFILE.memoryCapacity}`,
-    `📲 Direct Mobile App Download Link: ${downloadUrl}`,
+    `• Memory: ${ZARA_COMPLETE_PROFILE.memoryCapacity}`,
+    `• Link: ${downloadUrl}`,
   ].join('\n');
 }
 

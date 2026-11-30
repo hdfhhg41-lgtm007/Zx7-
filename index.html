@@ -19,7 +19,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Zara AI" />
+    <meta name="apple-mobile-web-app-title" content="Aaira AI" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -225,10 +225,10 @@
 
         setBootStatusText(
           manualClick
-            ? 'زارا فریش کنکشن کھول رہی ہے (آپ کی چیٹ ہسٹری مکمل محفوظ ہے)...'
-            : 'اپ ڈیٹ چیک ہو رہا ہے — زارا کھل رہی ہے (چیٹ ہسٹری محفوظ ہے)...',
+            ? 'آئرہ فریش کنکشن کھول رہی ہے (آپ کی چیٹ ہسٹری مکمل محفوظ ہے)...'
+            : 'اپ ڈیٹ چیک ہو رہا ہے — آئرہ کھل رہی ہے (چیٹ ہسٹری محفوظ ہے)...',
           true,
-          manualClick ? 'Opening Zara Now...' : 'Open Zara Fresh Now (Chat Safe)'
+          manualClick ? 'Opening Aaira Now...' : 'Open Aaira Fresh Now (Chat Safe)'
         );
 
         var cleanupJob = (function () {
@@ -295,7 +295,7 @@
                 }
                 if (res.status === 200) {
                   if (res.headers.get('x-zara-app') === 'ready') {
-                    setBootStatusText('سرور تیار ہے — زارا کھل رہی ہے ✓', true);
+                    setBootStatusText('سرور تیار ہے — آئرہ کھل رہی ہے ✓', true);
                     navigateFreshPreservingChats();
                     return;
                   }
@@ -303,7 +303,7 @@
                     .json()
                     .then(function (data) {
                       if (data && (data.service === 'zara' || data.ok === true)) {
-                        setBootStatusText('سرور تیار ہے — زارا کھل رہی ہے ✓', true);
+                        setBootStatusText('سرور تیار ہے — آئرہ کھل رہی ہے ✓', true);
                         navigateFreshPreservingChats();
                         return;
                       }
@@ -326,9 +326,9 @@
                   return;
                 }
                 setBootStatusText(
-                  'سرور جاگ رہا ہے، زارا خودکار طور پر کھل جائے گی... (' + attempts + ')',
+                  'سرور جاگ رہا ہے، آئرہ خودکار طور پر کھل جائے گی... (' + attempts + ')',
                   true,
-                  'Open Zara Fresh Now (Chat Safe)'
+                  'Open Aaira Fresh Now (Chat Safe)'
                 );
                 window.setTimeout(pollUntilReady, 1500);
               })
@@ -345,7 +345,7 @@
                 setBootStatusText(
                   'انٹرنیٹ / سرور کنیکٹ ہو رہا ہے (' + attempts + ') — ٹچ کریں یا انتظار کریں',
                   true,
-                  'Open Zara Fresh Now (Chat Safe)'
+                  'Open Aaira Fresh Now (Chat Safe)'
                 );
                 window.setTimeout(pollUntilReady, 1800);
               });
@@ -378,7 +378,7 @@
               setBootStatusText(
                 'اپ ڈیٹ لوڈ کرنے کے لیے نیچے بٹن دبائیں (آپ کی چیٹ محفوظ ہے)',
                 true,
-                'Open Zara Fresh Now (Chat Safe)'
+                'Open Aaira Fresh Now (Chat Safe)'
               );
             }
           }
@@ -390,11 +390,11 @@
       window.setTimeout(function () {
         if (!window.__zaraBooted && !window.__zaraRecoveryActive) {
           if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-            setBootStatusText('آف لائن موڈ میں زارا کھل رہی ہے...', false);
+            setBootStatusText('آف لائن موڈ میں آئرہ کھل رہی ہے...', false);
             return;
           }
           setBootStatusText(
-            'زارا لائیو اسٹوڈیو لوڈ ہو رہا ہے (آپ کی چیٹ ہسٹری مکمل محفوظ ہے)...',
+            'آئرہ لائیو اسٹوڈیو لوڈ ہو رہا ہے (آپ کی چیٹ ہسٹری مکمل محفوظ ہے)...',
             false
           );
         }
@@ -403,9 +403,9 @@
       window.setTimeout(function () {
         if (!window.__zaraBooted && !window.__zaraRecoveryActive) {
           setBootStatusText(
-            'سلو نیٹ ورک پر زارا لوڈ ہو رہی ہے — انتظار کریں یا نیچے بٹن دبائیں',
+            'سلو نیٹ ورک پر آئرہ لوڈ ہو رہی ہے — انتظار کریں یا نیچے بٹن دبائیں',
             true,
-            'Open Zara Fresh Now (Chat Safe)'
+            'Open Aaira Fresh Now (Chat Safe)'
           );
         }
       }, 11000);
@@ -432,18 +432,18 @@
         style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;background:#070512;"
       >
         <div
-          style="width:68px;height:68px;border-radius:9999px;background:rgba(244,63,94,0.18);border:2px solid rgba(244,63,94,0.65);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;color:#fda4af;margin-bottom:14px;"
+          style="width:68px;height:68px;border-radius:9999px;background:rgba(244,63,94,0.18);border:2px solid rgba(244,63,94,0.65);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;color:#fda4af;margin-bottom:14px;"
         >
-          ZARA
+          AAIRA
         </div>
         <div style="font-size:16px;font-weight:700;color:#ffffff;margin-bottom:6px;">
-          Zara AI
+          Aaira AI
         </div>
         <div
           id="zara-boot-msg"
           style="font-size:12px;color:#94a3b8;max-width:280px;line-height:1.5;"
         >
-          لائیو اسٹوڈیو کھل رہا ہے...
+          آئرہ کھل رہی ہے...
         </div>
         <button
           id="zara-boot-retry-btn"
@@ -451,7 +451,7 @@
           onclick="window.__zaraForceFreshOpen && window.__zaraForceFreshOpen(true)"
           style="display:none;margin-top:18px;min-height:44px;padding:10px 20px;border-radius:14px;border:1px solid rgba(244,63,94,0.6);background:#e11d48;color:#fff;font-size:13px;font-weight:700;align-items:center;justify-content:center;cursor:pointer;"
         >
-          Open Zara Fresh Now (Chat Safe)
+          Open Aaira Fresh Now (Chat Safe)
         </button>
       </div>
     </div>

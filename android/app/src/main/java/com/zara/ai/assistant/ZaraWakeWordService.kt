@@ -143,10 +143,10 @@ class ZaraWakeWordService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "AI Assistant Wake-Word",
+                "Aaira Wake-Word Engine",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Low-power 16kHz Voice Activity Detection waiting for your wake phrase."
+                description = "Low-power 16kHz Voice Activity Detection waiting for \"Hey Aaira\"."
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
@@ -179,7 +179,7 @@ class ZaraWakeWordService : Service() {
 
         val phrase = getWakePhrase(this)
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AI Assistant Wake-Word Active (\"$phrase\")")
+            .setContentTitle("Aaira Wake-Word Active (\"$phrase\")")
             .setContentText("Background mic guard active. Say \"$phrase\" or tap Turn OFF.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
@@ -369,6 +369,15 @@ class ZaraWakeWordService : Service() {
         for (heardRaw in matches) {
             val heard = heardRaw.lowercase(Locale.getDefault())
             val matched = heard.contains(phrase) ||
+                heard.contains("aaira") ||
+                heard.contains("ayra") ||
+                heard.contains("aayra") ||
+                heard.contains("aira") ||
+                heard.contains("آئرہ") ||
+                heard.contains("ائرہ") ||
+                heard.contains("आयरा") ||
+                heard.contains("आइरा") ||
+                heard.contains("ਆਇਰਾ") ||
                 heard.contains("zara") ||
                 heard.contains("zaraa") ||
                 heard.contains("سارا") ||

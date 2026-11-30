@@ -7,7 +7,14 @@ export interface WakeWordMatchResult {
   remainingCommand: string;
 }
 
-const DEFAULT_ALIASES = ['hey zara', 'zara', 'hi zara', 'ok zara', 'suno zara', 'sun zara'];
+const DEFAULT_ALIASES = [
+  'hey aaira',
+  'aaira',
+  'hi aaira',
+  'ok aaira',
+  'suno aaira',
+  'sun aaira',
+];
 
 function normalizeWakeText(raw: string): string {
   return (raw || '')
@@ -18,31 +25,39 @@ function normalizeWakeText(raw: string): string {
 }
 
 function buildWakeCandidates(customWakeWord?: string): string[] {
-  const customParts = (customWakeWord || 'hey zara')
+  const customParts = (customWakeWord || 'hey aaira')
     .split(/[,|/]/)
     .map((p) => normalizeWakeText(p))
     .filter((p) => p.length >= 2);
 
   const aliases = new Set<string>([
     ...customParts,
+    'hey aaira',
+    'hi aaira',
+    'ok aaira',
+    'suno aaira',
+    'sun aaira',
+    'aaira',
+    'aayra',
+    'ayra',
+    'ہائے آئرہ',
+    'سنو آئرہ',
+    'آئرہ',
+    'آئرا',
+    'हे आयरा',
+    'सुनो आयरा',
+    'आयरा',
+    'ਹੇ ਆਇਰਾ',
+    'ਆਇਰਾ',
     'hey zara',
     'hi zara',
     'ok zara',
-    'salom zara',
     'suno zara',
-    'sun zara',
     'zara',
-    'zarah',
     'ہائے زارا',
     'زارا',
-    'سنو زارا',
     'हे ज़ारा',
     'ज़ारा',
-    'सुनो ज़ारा',
-    'ਹੇ ਜ਼ਾਰਾ',
-    'ਜ਼ਾਰਾ',
-    'салом зара',
-    'зара',
   ]);
 
   if (customParts.length === 0) {
@@ -55,7 +70,7 @@ function buildWakeCandidates(customWakeWord?: string): string[] {
 
 export function matchWakeWordAndExtractCommand(
   spokenText: string,
-  customWakeWord = 'hey zara'
+  customWakeWord = 'hey aaira'
 ): WakeWordMatchResult {
   const raw = (spokenText || '').trim();
   const normalized = normalizeWakeText(raw);

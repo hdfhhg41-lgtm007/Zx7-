@@ -2,7 +2,12 @@
 
 import { fetchWithContainerWakeup } from './chatVaultPersistence';
 import { getOwnerAuthHeaders, getOwnerAuthSnapshot } from './ownerAuthService';
-import { CustomVoiceStatus, TtsEngineId, ZaraEmotionMode } from '../types';
+import {
+  CustomVoiceStatus,
+  ElevenLabsVoiceStatus,
+  TtsEngineId,
+  ZaraEmotionMode,
+} from '../types';
 
 type SpeakingListener = (isSpeaking: boolean) => void;
 export type AssistantPlaybackState = 'playing' | 'paused' | 'stopped';
@@ -100,11 +105,17 @@ class AudioManager {
   private isUnlocked = false;
   private activePlaybackId = 0;
   private preferredTtsEngine: TtsEngineId = 'hunter_tts_ultra_premium';
+  private preferredElevenLabsVoiceId = '';
   private emotionalVoiceDefault = true;
-  private ttsMemoryCache = new Map<string, { audio: string; mimeType: 'audio/wav' | 'audio/mpeg' }>();
+  private nativeElevenLabsPlaying = false;
+  private nativeElevenLabsCompletionResolver: ((ok: boolean) => void) | null = null;
+  private ttsMemoryCache = new Map<
+    string,
+    { audio: string; mimeType: 'audio/wav' | 'audio/mpeg'; providerUsed?: string }
+  >();
   private ttsInFlightMap = new Map<
     string,
-    Promise<{ audio: string; mimeType: 'audio/wav' | 'audio/mpeg' } | null>
+    Promise<{ audio: string; mimeType: 'audio/wav' | 'audio/mpeg'; providerUsed?: string } | null>
   >();
   private listeners = new Set<SpeakingListener>();
 
@@ -114,6 +125,20 @@ class AudioManager {
 
   getPreferredTtsEngine(): TtsEngineId {
     return this.preferredTtsEngine;
+  }
+
+  setPreferredElevenLabsVoiceId(voiceId?: string) {
+    const clean = (voiceId || '').trim();
+    const next =
+      !/^(sk|xi)_/i.test(clean) && /^[A-Za-z0-9_-]{6,64}$/.test(clean) ? clean : '';
+    if (this.preferredElevenLabsVoiceId !== next) {
+      this.preferredElevenLabsVoiceId = next;
+      this.clearLocalTtsCache();
+    }
+  }
+
+  getPreferredElevenLabsVoiceId(): string {
+    return this.preferredElevenLabsVoiceId;
   }
 
   setEmotionalVoiceEnabled(enabled: boolean) {
@@ -164,17 +189,17 @@ class AudioManager {
       if (bridge?.syncMediaPlaybackNotification) {
         const title =
           state === 'playing'
-            ? 'AI Assistant Speaking'
+            ? 'Aaira Speaking'
             : state === 'paused'
-            ? 'AI Assistant Paused'
-            : 'AI Assistant Voice Ready';
+            ? 'Aaira Paused'
+            : 'Aaira Voice Ready';
         const subtitle =
           this.lastSpokenLabel ||
           (state === 'playing'
-            ? 'Natural Female Emotional Voice Active'
+            ? 'Aaira Expressive Female Voice Active'
             : state === 'paused'
-            ? 'Tap Resume to continue playback'
-            : 'Voice playback idle');
+            ? 'Tap Resume to continue Aaira'
+            : 'Aaira voice idle');
         bridge.syncMediaPlaybackNotification(state, title, subtitle.slice(0, 90));
       }
     } catch {}
@@ -208,6 +233,30 @@ class AudioManager {
           this.playOrResumeAudio();
         } else if (action === 'stop') {
           this.stopAudio(true);
+        }
+      });
+
+      window.addEventListener('zara-elevenlabs-playback-state', (evt: any) => {
+        const state = String(evt?.detail?.state || '').toLowerCase();
+        if (state === 'playing') {
+          this.nativeElevenLabsPlaying = true;
+          this.setSpeakingState(true);
+        } else if (state === 'paused') {
+          this.nativeElevenLabsPlaying = true;
+          this.setPlaybackState('paused');
+          this.isSpeaking = false;
+          this.listeners.forEach((fn) => {
+            try {
+              fn(false);
+            } catch {}
+          });
+        } else if (state === 'stopped' || state === 'error') {
+          this.nativeElevenLabsPlaying = false;
+          this.setSpeakingState(false);
+          this.setPlaybackState('stopped');
+          const resolver = this.nativeElevenLabsCompletionResolver;
+          this.nativeElevenLabsCompletionResolver = null;
+          resolver?.(state === 'stopped');
         }
       });
 
@@ -439,7 +488,7 @@ class AudioManager {
         el.src = uri;
       }
       el.play().catch(() => {});
-      this.updateLockScreenMetadata('Zara Voice Commander Active', 'Listening on Side / Lock Screen / Background');
+      this.updateLockScreenMetadata('Aaira Voice Companion Active', 'Listening on Side / Lock Screen / Background');
     } catch {}
   }
 
@@ -450,8 +499,8 @@ class AudioManager {
       if (typeof MediaMetadata !== 'undefined') {
         ms.metadata = new MediaMetadata({
           title: title.slice(0, 90),
-          artist: subtitle ? subtitle.slice(0, 90) : 'AI Assistant · Voice Playback',
-          album: 'AI Voice Companion',
+          artist: subtitle ? subtitle.slice(0, 90) : 'Aaira AI · Voice Playback',
+          album: 'Aaira AI Companion',
           artwork: [
             { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
             { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
@@ -741,6 +790,20 @@ class AudioManager {
 
   pauseAudio(): boolean {
     if (this.playbackState !== 'playing') return false;
+    if (this.nativeElevenLabsPlaying) {
+      try {
+        if ((window as any)?.ZaraAndroidBridge?.pauseNativeElevenLabsAudio?.()) {
+          this.setPlaybackState('paused');
+          this.isSpeaking = false;
+          this.listeners.forEach((fn) => {
+            try {
+              fn(false);
+            } catch {}
+          });
+          return true;
+        }
+      } catch {}
+    }
     this.setPlaybackState('paused');
     if (this.currentAudio) {
       try {
@@ -774,6 +837,20 @@ class AudioManager {
   resumeAudio(): boolean {
     if (this.playbackState !== 'paused') return false;
     this.ensureNativeSpeakerRoute();
+    if (this.nativeElevenLabsPlaying) {
+      try {
+        if ((window as any)?.ZaraAndroidBridge?.resumeNativeElevenLabsAudio?.()) {
+          this.setPlaybackState('playing');
+          this.isSpeaking = true;
+          this.listeners.forEach((fn) => {
+            try {
+              fn(true);
+            } catch {}
+          });
+          return true;
+        }
+      } catch {}
+    }
     this.setPlaybackState('playing');
     if (this.currentAudio && this.currentAudio.paused) {
       this.currentAudio.play().catch(() => {});
@@ -868,8 +945,15 @@ class AudioManager {
     }
 
     try {
+      (window as any)?.ZaraAndroidBridge?.stopNativeElevenLabsAudio?.();
       (window as any)?.ZaraAndroidBridge?.stopNativeTts?.();
     } catch {}
+    this.nativeElevenLabsPlaying = false;
+    if (this.nativeElevenLabsCompletionResolver) {
+      const resolver = this.nativeElevenLabsCompletionResolver;
+      this.nativeElevenLabsCompletionResolver = null;
+      resolver(false);
+    }
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -924,7 +1008,7 @@ class AudioManager {
       this.currentAudio = audio;
       this.setSpeakingState(true);
       if (spokenLabel) {
-        this.updateLockScreenMetadata('AI Assistant Voice', spokenLabel);
+        this.updateLockScreenMetadata('Aaira AI Voice', spokenLabel);
         this.setPlaybackState('playing', spokenLabel);
       }
       onStart?.();
@@ -1043,7 +1127,7 @@ class AudioManager {
 
         this.currentSource = source;
         if (spokenLabel) {
-          this.updateLockScreenMetadata('AI Assistant Voice', spokenLabel);
+          this.updateLockScreenMetadata('Aaira AI Voice', spokenLabel);
           this.lastSpokenLabel = spokenLabel;
         }
         this.setSpeakingState(true);
@@ -1135,10 +1219,12 @@ class AudioManager {
     emotionMode: ZaraEmotionMode;
     ttsEngine: TtsEngineId;
     emotionalVoiceEnabled: boolean;
-  }): Promise<{ audio: string; mimeType: 'audio/wav' | 'audio/mpeg' } | null> {
+    elevenLabsVoiceId?: string;
+  }): Promise<{ audio: string; mimeType: 'audio/wav' | 'audio/mpeg'; providerUsed?: string } | null> {
     const clean = stripVoiceTags(payload.text);
     if (!clean) return null;
-    const cacheKey = `${payload.voiceName}:${payload.language}:${payload.emotionalVoiceEnabled ? 'emo' : 'flat'}:${payload.emotionMode}:${payload.loveMode ? '1' : '0'}:${clean}`;
+    const elevenVoice = (payload.elevenLabsVoiceId || this.preferredElevenLabsVoiceId || '').trim();
+    const cacheKey = `${payload.voiceName}:${elevenVoice || 'def'}:${payload.language}:${payload.emotionalVoiceEnabled ? 'emo' : 'flat'}:${payload.emotionMode}:${payload.loveMode ? '1' : '0'}:${clean}`;
 
     if (clean.length <= 1500 && this.ttsMemoryCache.has(cacheKey)) {
       return this.ttsMemoryCache.get(cacheKey)!;
@@ -1149,7 +1235,11 @@ class AudioManager {
       return inFlight;
     }
 
-    const reqPromise = (async (): Promise<{ audio: string; mimeType: 'audio/wav' | 'audio/mpeg' } | null> => {
+    const reqPromise = (async (): Promise<{
+      audio: string;
+      mimeType: 'audio/wav' | 'audio/mpeg';
+      providerUsed?: string;
+    } | null> => {
       try {
         const authHeaders = await getOwnerAuthHeaders();
         const res = await fetchWithContainerWakeup(
@@ -1170,6 +1260,7 @@ class AudioManager {
               emotionMode: payload.emotionMode,
               ttsEngine: payload.ttsEngine,
               emotionalVoiceEnabled: payload.emotionalVoiceEnabled,
+              elevenLabsVoiceId: elevenVoice || undefined,
             }),
           },
           { maxWakeRetries: 1 }
@@ -1181,7 +1272,11 @@ class AudioManager {
 
         const mimeType: 'audio/wav' | 'audio/mpeg' =
           data.audioMimeType === 'audio/mpeg' || data.format === 'mp3' ? 'audio/mpeg' : 'audio/wav';
-        const result = { audio: data.audio as string, mimeType };
+        const result = {
+          audio: data.audio as string,
+          mimeType,
+          providerUsed: typeof data.providerUsed === 'string' ? data.providerUsed : undefined,
+        };
 
         if (clean.length <= 1500) {
           if (this.ttsMemoryCache.size >= 40) {
@@ -1253,6 +1348,199 @@ class AudioManager {
     }
   }
 
+  private hasNativeElevenKeystoreKey(): boolean {
+    if (typeof window === 'undefined') return false;
+    try {
+      const raw = (window as any)?.ZaraAndroidBridge?.getElevenLabsVoiceStatusJson?.();
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed?.hasApiKey);
+    } catch {
+      return false;
+    }
+  }
+
+  private mapEmotionModeToNativeTag(emotionMode?: ZaraEmotionMode): string {
+    switch (emotionMode) {
+      case 'gussa':
+        return '[angry]';
+      case 'ladai':
+        return '[fighting]';
+      case 'narazgi':
+        return '[jealous]';
+      case 'udaas':
+        return '[sad]';
+      case 'khushi':
+        return '[happy]';
+      case 'masti':
+        return '[laughs]';
+      case 'emotional':
+        return '[caring]';
+      case 'pyar':
+        return '[loving]';
+      case 'calm':
+        return '[calm]';
+      default:
+        return '[warmly]';
+    }
+  }
+
+  private async speakViaNativeElevenLabsKeystore(params: {
+    text: string;
+    emotionMode?: ZaraEmotionMode;
+    emotionalVoiceEnabled?: boolean;
+    rate?: number;
+    voiceIdOverride?: string;
+    apiKeyOverride?: string;
+    waitForPlaybackEnd?: boolean;
+    onStart?: () => void;
+    onEnd?: () => void;
+  }): Promise<{
+    ok: boolean;
+    modelIdUsed?: string;
+    voiceIdUsed?: string;
+    statusCode?: number;
+    message?: string;
+    error?: string;
+  }> {
+    const bridge = typeof window !== 'undefined' ? (window as any).ZaraAndroidBridge : null;
+    if (!bridge?.startElevenLabsNativeSpeech) {
+      return { ok: false, error: 'Native Android Keystore ElevenLabs bridge is unavailable.' };
+    }
+
+    const cleanText = stripVoiceTags(params.text || '').trim();
+    if (!cleanText) {
+      return { ok: false, error: 'Empty text for ElevenLabs speech.' };
+    }
+
+    const requestId = `el-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const emotionTag = this.mapEmotionModeToNativeTag(params.emotionMode);
+    const emotionalEnabled = params.emotionalVoiceEnabled !== false;
+    const speed = Math.max(0.8, Math.min(1.25, params.rate ?? 1.0));
+    const voiceOverride = (params.voiceIdOverride || this.preferredElevenLabsVoiceId || '').trim();
+    const apiOverride = (params.apiKeyOverride || '').trim();
+
+    return await new Promise((resolve) => {
+      let settled = false;
+      let timeoutId: number | null = null;
+
+      const cleanup = () => {
+        if (timeoutId !== null) {
+          window.clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+        window.removeEventListener('zara-elevenlabs-native-result', onResult);
+      };
+
+      const finish = (res: {
+        ok: boolean;
+        modelIdUsed?: string;
+        voiceIdUsed?: string;
+        statusCode?: number;
+        message?: string;
+        error?: string;
+      }) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(res);
+      };
+
+      const onResult = (evt: Event) => {
+        const detail = (evt as CustomEvent<any>).detail || {};
+        if (detail.requestId !== requestId) return;
+        if (!detail.ok) {
+          this.nativeElevenLabsPlaying = false;
+          this.setSpeakingState(false);
+          params.onEnd?.();
+          finish({
+            ok: false,
+            statusCode: detail.statusCode,
+            error: detail.error || 'ElevenLabs Android playback failed.',
+          });
+          return;
+        }
+
+        this.nativeElevenLabsPlaying = true;
+        this.setSpeakingState(true);
+        params.onStart?.();
+
+        if (!params.waitForPlaybackEnd) {
+          finish({
+            ok: true,
+            modelIdUsed: detail.modelIdUsed,
+            voiceIdUsed: detail.voiceIdUsed,
+            statusCode: detail.statusCode,
+            message: detail.message,
+          });
+          return;
+        }
+
+        const estMs = Math.min(120000, Math.max(6000, cleanText.length * 110 + 4000));
+        const endTimeout = window.setTimeout(() => {
+          this.nativeElevenLabsPlaying = false;
+          this.setSpeakingState(false);
+          if (this.nativeElevenLabsCompletionResolver) {
+            this.nativeElevenLabsCompletionResolver = null;
+          }
+          params.onEnd?.();
+          finish({
+            ok: true,
+            modelIdUsed: detail.modelIdUsed,
+            voiceIdUsed: detail.voiceIdUsed,
+            statusCode: detail.statusCode,
+            message: detail.message,
+          });
+        }, estMs);
+
+        this.nativeElevenLabsCompletionResolver = () => {
+          window.clearTimeout(endTimeout);
+          params.onEnd?.();
+          finish({
+            ok: true,
+            modelIdUsed: detail.modelIdUsed,
+            voiceIdUsed: detail.voiceIdUsed,
+            statusCode: detail.statusCode,
+            message: detail.message,
+          });
+        };
+      };
+
+      window.addEventListener('zara-elevenlabs-native-result', onResult);
+      timeoutId = window.setTimeout(() => {
+        this.nativeElevenLabsPlaying = false;
+        this.setSpeakingState(false);
+        params.onEnd?.();
+        finish({
+          ok: false,
+          error: 'Timed out waiting for ElevenLabs Android speech synthesis.',
+        });
+      }, 28000);
+
+      try {
+        const dispatched = Boolean(
+          bridge.startElevenLabsNativeSpeech(
+            requestId,
+            cleanText,
+            emotionTag,
+            emotionalEnabled,
+            0.45,
+            0.78,
+            0.35,
+            speed,
+            voiceOverride,
+            apiOverride
+          )
+        );
+        if (!dispatched) {
+          finish({ ok: false, error: 'Could not start native ElevenLabs speech engine.' });
+        }
+      } catch (err: any) {
+        finish({ ok: false, error: err?.message || 'Native ElevenLabs bridge error.' });
+      }
+    });
+  }
+
   async speakText(
     text: string,
     options?: {
@@ -1266,6 +1554,7 @@ class AudioManager {
       ttsEngine?: TtsEngineId;
       emotionalVoiceEnabled?: boolean;
       audioMimeType?: 'audio/wav' | 'audio/mpeg';
+      ttsProvider?: string | null;
       userText?: string;
       base64Audio?: string | null;
       onStart?: () => void;
@@ -1288,7 +1577,26 @@ class AudioManager {
     this.lastSpokenLabel = cleanCheck.slice(0, 80);
     this.lastSpokenOptions = options ? { ...options, base64Audio: undefined } : undefined;
 
+    const shouldPreferNativeKeystoreEleven =
+      this.hasNativeElevenKeystoreKey() &&
+      Boolean(cleanCheck) &&
+      options?.ttsProvider !== 'elevenlabs' &&
+      options?.ttsProvider !== 'gemini_custom_voice';
+
     if (options?.base64Audio) {
+      if (shouldPreferNativeKeystoreEleven) {
+        const nativeRes = await this.speakViaNativeElevenLabsKeystore({
+          text: cleanCheck,
+          emotionMode: options?.emotionMode,
+          emotionalVoiceEnabled: options?.emotionalVoiceEnabled,
+          rate,
+          waitForPlaybackEnd: true,
+          onStart: options?.onStart,
+          onEnd: options?.onEnd,
+        });
+        if (nativeRes.ok || myPlaybackId !== this.activePlaybackId) return;
+      }
+
       const mimeType: 'audio/wav' | 'audio/mpeg' =
         options.audioMimeType === 'audio/mpeg' ? 'audio/mpeg' : 'audio/wav';
       const played = await this.playAudioBase64(
@@ -1317,6 +1625,7 @@ class AudioManager {
         options?.emotionalVoiceEnabled !== undefined
           ? options.emotionalVoiceEnabled
           : this.emotionalVoiceDefault,
+      elevenLabsVoiceId: this.preferredElevenLabsVoiceId || undefined,
     });
 
     if (myPlaybackId !== this.activePlaybackId) {
@@ -1325,6 +1634,23 @@ class AudioManager {
     }
 
     if (synth?.audio) {
+      if (
+        this.hasNativeElevenKeystoreKey() &&
+        synth.providerUsed !== 'elevenlabs' &&
+        synth.providerUsed !== 'gemini_custom_voice'
+      ) {
+        const nativeRes = await this.speakViaNativeElevenLabsKeystore({
+          text: cleanCheck,
+          emotionMode: options?.emotionMode,
+          emotionalVoiceEnabled: options?.emotionalVoiceEnabled,
+          rate,
+          waitForPlaybackEnd: true,
+          onStart: options?.onStart,
+          onEnd: options?.onEnd,
+        });
+        if (nativeRes.ok || myPlaybackId !== this.activePlaybackId) return;
+      }
+
       const played = await this.playAudioBase64(
         synth.audio,
         rate,
@@ -1339,6 +1665,19 @@ class AudioManager {
     if (myPlaybackId !== this.activePlaybackId) {
       options?.onEnd?.();
       return;
+    }
+
+    if (this.hasNativeElevenKeystoreKey() && cleanCheck) {
+      const nativeRes = await this.speakViaNativeElevenLabsKeystore({
+        text: cleanCheck,
+        emotionMode: options?.emotionMode,
+        emotionalVoiceEnabled: options?.emotionalVoiceEnabled,
+        rate,
+        waitForPlaybackEnd: true,
+        onStart: options?.onStart,
+        onEnd: options?.onEnd,
+      });
+      if (nativeRes.ok || myPlaybackId !== this.activePlaybackId) return;
     }
 
     await this.speakWithOfflineFallback(cleanCheck, {
@@ -1570,7 +1909,7 @@ class AudioManager {
           configured: Boolean(data.configured),
           enabled: Boolean(data.enabled),
           voiceIdPreview: data.voiceIdPreview || null,
-          displayName: data.displayName || 'Pakistani Female Urdu Voice',
+          displayName: data.displayName || 'Aaira Pakistani Female Voice',
           languageCode: data.languageCode || 'ur-PK',
           source: data.source || 'none',
           createdAtIso: data.createdAtIso,
@@ -1582,7 +1921,7 @@ class AudioManager {
       configured: false,
       enabled: false,
       voiceIdPreview: null,
-      displayName: 'Pakistani Female Urdu Voice',
+      displayName: 'Aaira Pakistani Female Voice',
       languageCode: 'ur-PK',
       source: 'none',
     };
@@ -1665,6 +2004,316 @@ class AudioManager {
     }
   }
 
+  async getElevenLabsVoiceStatus(): Promise<ElevenLabsVoiceStatus> {
+    let nativeStatus: Partial<ElevenLabsVoiceStatus> | null = null;
+    try {
+      const bridge = typeof window !== 'undefined' ? (window as any).ZaraAndroidBridge : null;
+      const raw = bridge?.getElevenLabsVoiceStatusJson?.();
+      if (raw) {
+        nativeStatus = JSON.parse(raw);
+      }
+    } catch {}
+
+    let serverStatus: Partial<ElevenLabsVoiceStatus> | null = null;
+    try {
+      const authHeaders = await getOwnerAuthHeaders();
+      const res = await fetchWithContainerWakeup(
+        '/api/voices/elevenlabs/status',
+        {
+          method: 'GET',
+          headers: { ...authHeaders },
+        },
+        { maxWakeRetries: 1 }
+      );
+      if (res.ok) {
+        serverStatus = await res.json();
+      }
+    } catch {}
+
+    const defaultVoiceId =
+      nativeStatus?.defaultVoiceId || serverStatus?.defaultVoiceId || 'EXAVITQu4vr4xnSDxMaL';
+    const voiceId = nativeStatus?.voiceId || serverStatus?.voiceId || this.preferredElevenLabsVoiceId || defaultVoiceId;
+    if (voiceId) {
+      this.setPreferredElevenLabsVoiceId(voiceId);
+    }
+
+    const hasNativeKey = Boolean(nativeStatus?.hasApiKey);
+    const hasServerKey = Boolean(serverStatus?.hasApiKey);
+    const hasApiKey = hasNativeKey || hasServerKey;
+
+    const storageMode: ElevenLabsVoiceStatus['storageMode'] = hasNativeKey
+      ? 'android_keystore'
+      : serverStatus?.storageMode || (hasServerKey ? 'session_proxy' : 'unconfigured');
+
+    const connectionStatus: ElevenLabsVoiceStatus['connectionStatus'] = !hasApiKey
+      ? 'not_configured'
+      : nativeStatus?.connectionStatus === 'connected' || serverStatus?.connectionStatus === 'connected'
+      ? 'connected'
+      : nativeStatus?.connectionStatus === 'error' || serverStatus?.connectionStatus === 'error'
+      ? 'error'
+      : 'configured';
+
+    return {
+      hasApiKey,
+      apiKeyPreview: nativeStatus?.apiKeyPreview || serverStatus?.apiKeyPreview || null,
+      storageMode,
+      hardwareBacked: Boolean(nativeStatus?.hardwareBacked),
+      voiceId,
+      defaultVoiceId,
+      connectionStatus,
+      statusMessage:
+        nativeStatus?.statusMessage ||
+        serverStatus?.statusMessage ||
+        (hasApiKey
+          ? 'ElevenLabs voice configuration saved.'
+          : 'Enter your ElevenLabs API key and Female Voice ID.'),
+      lastCheckedIso: nativeStatus?.lastCheckedIso || serverStatus?.lastCheckedIso,
+      availableModels: serverStatus?.availableModels || ['eleven_v3', 'eleven_multilingual_v2'],
+    };
+  }
+
+  async saveElevenLabsVoiceSettings(payload: {
+    apiKey?: string;
+    voiceId?: string;
+  }): Promise<{ ok: boolean; status?: ElevenLabsVoiceStatus; error?: string }> {
+    const cleanVoice = (payload.voiceId || '').trim();
+    const cleanKey = (payload.apiKey || '').trim();
+
+    if (cleanVoice && (/^(sk|xi)_/i.test(cleanVoice) || !/^[A-Za-z0-9_-]{6,64}$/.test(cleanVoice))) {
+      return {
+        ok: false,
+        error:
+          'Invalid ElevenLabs Female Voice ID format (enter a Voice ID like EXAVITQu4vr4xnSDxMaL, not an API key).',
+      };
+    }
+
+    let nativeSaved = false;
+    const bridge = typeof window !== 'undefined' ? (window as any).ZaraAndroidBridge : null;
+    if (bridge?.saveElevenLabsVoiceSettings) {
+      try {
+        const raw = bridge.saveElevenLabsVoiceSettings(cleanKey, cleanVoice);
+        const parsed = JSON.parse(raw);
+        if (!parsed.ok) {
+          return {
+            ok: false,
+            error: parsed.error || 'Android Keystore rejected ElevenLabs settings.',
+          };
+        }
+        nativeSaved = true;
+      } catch (err: any) {
+        return {
+          ok: false,
+          error: err?.message || 'Could not encrypt key into Android Keystore.',
+        };
+      }
+    }
+
+    let serverError = '';
+    try {
+      const authHeaders = await getOwnerAuthHeaders();
+      const res = await fetchWithContainerWakeup(
+        '/api/voices/elevenlabs/config',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
+          body: JSON.stringify({
+            apiKey: cleanKey || undefined,
+            voiceId: cleanVoice || undefined,
+          }),
+        },
+        { maxWakeRetries: 1 }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        serverError = data.error || `Server config failed (HTTP ${res.status}).`;
+      }
+    } catch (err: any) {
+      serverError = err?.message || 'Backend proxy unavailable right now.';
+    }
+
+    if (cleanVoice) {
+      this.setPreferredElevenLabsVoiceId(cleanVoice);
+    }
+    this.clearLocalTtsCache();
+
+    if (!nativeSaved && serverError) {
+      return { ok: false, error: serverError };
+    }
+
+    const status = await this.getElevenLabsVoiceStatus();
+    return { ok: true, status };
+  }
+
+  async clearElevenLabsVoiceSettings(): Promise<{
+    ok: boolean;
+    status?: ElevenLabsVoiceStatus;
+    error?: string;
+  }> {
+    const bridge = typeof window !== 'undefined' ? (window as any).ZaraAndroidBridge : null;
+    try {
+      bridge?.clearElevenLabsVoiceSettings?.();
+    } catch {}
+
+    try {
+      const authHeaders = await getOwnerAuthHeaders();
+      await fetchWithContainerWakeup(
+        '/api/voices/elevenlabs/config',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
+          body: JSON.stringify({ clear: true }),
+        },
+        { maxWakeRetries: 1 }
+      );
+    } catch {}
+
+    this.clearLocalTtsCache();
+    const status = await this.getElevenLabsVoiceStatus();
+    return { ok: true, status };
+  }
+
+  async testElevenLabsVoice(params: {
+    text?: string;
+    language?: 'auto' | 'hindi' | 'urdu' | 'english';
+    voiceId?: string;
+    apiKey?: string;
+    emotionalVoiceEnabled?: boolean;
+    emotionMode?: ZaraEmotionMode;
+  }): Promise<{
+    ok: boolean;
+    message: string;
+    error?: string;
+    modelIdUsed?: string;
+    voiceIdUsed?: string;
+    status?: ElevenLabsVoiceStatus;
+  }> {
+    this.unlock();
+    this.ensureNativeSpeakerRoute();
+    this.stopAudio();
+
+    const lang = params.language || 'auto';
+    const cleanVoice = (params.voiceId || this.preferredElevenLabsVoiceId || 'EXAVITQu4vr4xnSDxMaL').trim();
+    const cleanKey = (params.apiKey || '').trim();
+
+    if (/^(sk|xi)_/i.test(cleanVoice) || !/^[A-Za-z0-9_-]{6,64}$/.test(cleanVoice)) {
+      return {
+        ok: false,
+        message: '',
+        error:
+          'Invalid Female Voice ID format (enter a Voice ID like EXAVITQu4vr4xnSDxMaL, not an API key).',
+      };
+    }
+
+    const sampleText =
+      (params.text || '').trim() ||
+      (lang === 'english'
+        ? 'Hello! This is Aaira speaking with your configured ElevenLabs female voice.'
+        : lang === 'hindi'
+        ? 'नमस्ते! मैं आयरा हूँ, आपकी आवाज़ बिल्कुल साफ़ और नैचुरल है।'
+        : 'السلام علیکم! میں آئرہ ہوں، آپ کی آواز بالکل صاف اور قدرتی ہے۔');
+
+    const bridge = typeof window !== 'undefined' ? (window as any).ZaraAndroidBridge : null;
+    const hasKeystoreBridge = Boolean(bridge?.startElevenLabsNativeSpeech);
+    const hasKeystoreSaved = this.hasNativeElevenKeystoreKey();
+
+    // In installed Android APK with Keystore or direct draft key, verify & play directly via Android MediaPlayer
+    if (hasKeystoreBridge && (hasKeystoreSaved || cleanKey)) {
+      const nativeRes = await this.speakViaNativeElevenLabsKeystore({
+        text: sampleText,
+        emotionMode: params.emotionMode || 'apnapan',
+        emotionalVoiceEnabled: params.emotionalVoiceEnabled !== false,
+        rate: 1.0,
+        voiceIdOverride: cleanVoice,
+        apiKeyOverride: cleanKey,
+        waitForPlaybackEnd: false,
+      });
+
+      const status = await this.getElevenLabsVoiceStatus();
+      if (nativeRes.ok) {
+        return {
+          ok: true,
+          message:
+            nativeRes.message ||
+            `Connected cleanly via ${nativeRes.modelIdUsed || 'eleven_v3'} on Android MediaPlayer.`,
+          modelIdUsed: nativeRes.modelIdUsed,
+          voiceIdUsed: nativeRes.voiceIdUsed || cleanVoice,
+          status,
+        };
+      }
+      return {
+        ok: false,
+        message: '',
+        error: nativeRes.error || 'ElevenLabs Android test failed.',
+        status,
+      };
+    }
+
+    // Standard Web / Secure Server Proxy test path
+    try {
+      const authHeaders = await getOwnerAuthHeaders();
+      const res = await fetchWithContainerWakeup(
+        '/api/voices/elevenlabs/test',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
+          body: JSON.stringify({
+            text: sampleText,
+            language: lang,
+            voiceId: cleanVoice,
+            apiKey: cleanKey || undefined,
+            emotionalVoiceEnabled: params.emotionalVoiceEnabled !== false,
+            emotionMode: params.emotionMode || 'apnapan',
+          }),
+        },
+        { maxWakeRetries: 1 }
+      );
+      const data = await res.json().catch(() => ({}));
+      const status = await this.getElevenLabsVoiceStatus();
+
+      if (!res.ok || !data.ok || !data.audio) {
+        return {
+          ok: false,
+          message: '',
+          error: data.error || `ElevenLabs connection failed (HTTP ${res.status}).`,
+          status: data.status || status,
+        };
+      }
+
+      const played = await this.playAudioBase64(
+        data.audio,
+        1.0,
+        undefined,
+        undefined,
+        sampleText,
+        'audio/mpeg'
+      );
+      return {
+        ok: true,
+        message: played
+          ? `Connected & playing cleanly via ${data.modelIdUsed || 'eleven_v3'} (${data.voiceIdUsed || cleanVoice}).`
+          : `Connected via ${data.modelIdUsed || 'eleven_v3'}, but browser audio playback was muted/blocked.`,
+        modelIdUsed: data.modelIdUsed,
+        voiceIdUsed: data.voiceIdUsed || cleanVoice,
+        status: data.status || status,
+      };
+    } catch (err: any) {
+      return {
+        ok: false,
+        message: '',
+        error: err?.message || 'Network error while testing ElevenLabs voice.',
+      };
+    }
+  }
+
   async testZaraVoice(
     language = 'auto',
     voiceName = 'Zephyr',
@@ -1678,10 +2327,10 @@ class AudioManager {
     const sample =
       sampleTextOverride ||
       (language === 'english'
-        ? 'Hello! Your female AI assistant voice is warm, clear, and ready to help.'
+        ? 'Hello! This is Aaira, your warm, expressive AI companion.'
         : language === 'hindi'
-        ? 'नमस्ते! आपकी AI असिस्टेंट की आवाज़ बिल्कुल साफ़ और नैचुरल है।'
-        : 'السلام علیکم! آپ کی اے آئی اسسٹنٹ کی آواز بالکل صاف اور قدرتی ہے۔');
+        ? 'नमस्ते! मैं आयरा हूँ, आपकी आवाज़ बिल्कुल साफ़ और नैचुरल है।'
+        : 'السلام علیکم! میں آئرہ ہوں، آپ کی آواز بالکل صاف اور قدرتی ہے۔');
     try {
       const synth = await this.fetchTtsWithDeduplication({
         text: sample,

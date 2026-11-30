@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { GoogleGenAI, Modality, ThinkingLevel } from '@google/genai';
@@ -187,7 +188,7 @@ export class ZaraAiOrchestrator {
 
     const sourceMime = (params.sourceMimeType || 'audio/wav').trim() || 'audio/wav';
     const consentMime = (params.consentMimeType || 'audio/wav').trim() || 'audio/wav';
-    const displayName = (params.displayName || '').trim().slice(0, 80) || 'Zara Pakistani Female Voice';
+    const displayName = (params.displayName || '').trim().slice(0, 80) || 'Aaira Pakistani Female Voice';
     const languageCode = (params.languageCode || '').trim().slice(0, 16) || 'ur-PK';
 
     try {
@@ -1858,24 +1859,74 @@ export class ZaraAiOrchestrator {
     return { mimeType: 'audio/wav', base64: packed };
   }
 
+  private mapElevenLabsHttpError(status: number, rawBody: string): string {
+    const lower = (rawBody || '').toLowerCase();
+    if (status === 401) {
+      return 'Invalid ElevenLabs API key (HTTP 401). Please check and re-enter your key.';
+    }
+    if (status === 403) {
+      return 'ElevenLabs API key lacks Text-to-Speech permission (HTTP 403).';
+    }
+    if (status === 404) {
+      return 'Female Voice ID not found on ElevenLabs (HTTP 404). Please verify the Voice ID.';
+    }
+    if (status === 429) {
+      return 'ElevenLabs rate limit or character quota exceeded (HTTP 429).';
+    }
+    if (status === 400 || status === 422) {
+      if (lower.includes('voice')) {
+        return `Female Voice ID rejected by ElevenLabs (HTTP ${status}).`;
+      }
+      return `ElevenLabs rejected speech request (HTTP ${status}).`;
+    }
+    return `ElevenLabs connection failed (HTTP ${status}).`;
+  }
+
   private async callElevenLabsTts(params: {
     cleanText: string;
     emotion: EmotionalVoiceCategory;
     emotionalVoiceEnabled: boolean;
     ttsEngine: TtsEngineId;
+    overrideApiKey?: string;
+    overrideVoiceId?: string;
+    bypassCooldown?: boolean;
     timeoutMs?: number;
   }): Promise<{
-    audioBase64: string;
-    audioMimeType: 'audio/mpeg' | 'audio/wav';
-    modelIdUsed: string;
-    tagApplied: string | null;
-    fallbackUsed: boolean;
-  } | null> {
-    const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
-    if (!apiKey || !params.cleanText) return null;
-    if (!this.isEngineHealthy('elevenlabs_tts')) return null;
+    ok: boolean;
+    audioBase64?: string;
+    audioMimeType?: 'audio/mpeg' | 'audio/wav';
+    modelIdUsed?: string;
+    voiceIdUsed?: string;
+    tagApplied?: string | null;
+    fallbackUsed?: boolean;
+    errorStatus?: number;
+    errorMessage?: string;
+  }> {
+    const apiKey = (params.overrideApiKey || process.env.ELEVENLABS_API_KEY || '').trim();
+    if (!apiKey || !params.cleanText) {
+      return {
+        ok: false,
+        errorStatus: 401,
+        errorMessage: 'ElevenLabs API key is not configured yet.',
+      };
+    }
+    if (!params.bypassCooldown && !params.overrideApiKey && !this.isEngineHealthy('elevenlabs_tts')) {
+      return {
+        ok: false,
+        errorStatus: 503,
+        errorMessage: 'ElevenLabs is cooling down after a recent error.',
+      };
+    }
 
-    const voiceId = (process.env.ELEVENLABS_VOICE_ID || 'EXAVITQu4vr4xnSDxMaL').trim();
+    const candidateVoices = [
+      params.overrideVoiceId?.trim() || '',
+      process.env.ELEVENLABS_VOICE_ID?.trim() || '',
+      'EXAVITQu4vr4xnSDxMaL',
+    ];
+    const voiceId =
+      candidateVoices.find(
+        (v) => v.length >= 6 && !/^(sk|xi)_/i.test(v) && /^[A-Za-z0-9_-]{6,64}$/.test(v)
+      ) || 'EXAVITQu4vr4xnSDxMaL';
     const primaryModel = (process.env.ELEVENLABS_MODEL_ID || 'eleven_v3').trim();
     const { cleanText, taggedText, tagApplied } = applyElevenLabsAudioTags(
       params.cleanText,
@@ -1897,6 +1948,9 @@ export class ZaraAiOrchestrator {
         isFallback: true,
       });
     }
+
+    let lastStatus = 0;
+    let lastError = 'Could not connect to ElevenLabs.';
 
     for (const attempt of attempts) {
       const controller = new AbortController();
@@ -1935,12 +1989,21 @@ export class ZaraAiOrchestrator {
 
         if (!res.ok) {
           const errBody = await res.text().catch(() => '');
-          const err: any = new Error(`ElevenLabs HTTP ${res.status}: ${errBody.slice(0, 140)}`);
+          lastStatus = res.status;
+          lastError = this.mapElevenLabsHttpError(res.status, errBody);
+          const err: any = new Error(lastError);
           err.status = res.status;
-          // Auth/quota errors affect all ElevenLabs models: record cooldown and bail to fallback
-          if (res.status === 401 || res.status === 403 || res.status === 429) {
-            this.recordEngineError(params.ttsEngine, 'elevenlabs_tts', err);
-            return null;
+          // Auth/quota/voice-not-found errors affect all models: bail cleanly
+          if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 429) {
+            if (!params.overrideApiKey) {
+              this.recordEngineError(params.ttsEngine, 'elevenlabs_tts', err);
+            }
+            return {
+              ok: false,
+              voiceIdUsed: voiceId,
+              errorStatus: res.status,
+              errorMessage: lastError,
+            };
           }
           // Model/tag rejection -> try next model in attempts (eleven_multilingual_v2)
           continue;
@@ -1948,24 +2011,97 @@ export class ZaraAiOrchestrator {
 
         const arrBuf = await res.arrayBuffer();
         const buf = Buffer.from(arrBuf);
-        if (buf.length < 128) continue;
+        if (buf.length < 128) {
+          lastError = 'ElevenLabs returned empty audio output.';
+          continue;
+        }
 
         const cType = (res.headers.get('content-type') || '').toLowerCase();
         const isWav = cType.includes('wav') || buf.subarray(0, 4).toString('ascii') === 'RIFF';
         return {
+          ok: true,
           audioBase64: buf.toString('base64'),
           audioMimeType: isWav ? 'audio/wav' : 'audio/mpeg',
           modelIdUsed: attempt.modelId,
+          voiceIdUsed: voiceId,
           tagApplied: attempt.modelId === 'eleven_v3' ? tagApplied : null,
           fallbackUsed: attempt.isFallback,
         };
       } catch (err: any) {
         clearTimeout(timer);
-        this.recordEngineError(params.ttsEngine, 'elevenlabs_tts', err);
+        lastStatus = 502;
+        lastError =
+          err?.name === 'AbortError'
+            ? 'ElevenLabs request timed out. Check internet connection.'
+            : 'Network error connecting to ElevenLabs.';
+        if (!params.overrideApiKey) {
+          this.recordEngineError(params.ttsEngine, 'elevenlabs_tts', new Error(lastError));
+        }
       }
     }
 
-    return null;
+    return {
+      ok: false,
+      voiceIdUsed: voiceId,
+      errorStatus: lastStatus || 502,
+      errorMessage: lastError,
+    };
+  }
+
+  public async testElevenLabsVoiceDirect(params: {
+    text: string;
+    language?: string;
+    emotionMode?: string;
+    emotionalVoiceEnabled?: boolean;
+    overrideApiKey?: string;
+    overrideVoiceId?: string;
+  }): Promise<{
+    ok: boolean;
+    audioBase64?: string;
+    audioMimeType?: 'audio/mpeg' | 'audio/wav';
+    modelIdUsed?: string;
+    voiceIdUsed?: string;
+    detectedEmotion?: EmotionalVoiceCategory;
+    detectedLanguage?: DetectedVoiceLanguage;
+    tagApplied?: string | null;
+    errorStatus?: number;
+    errorMessage?: string;
+  }> {
+    const cleanText = stripEmotionalAudioTags(params.text || '').trim().slice(0, 500);
+    if (!cleanText) {
+      return { ok: false, errorStatus: 400, errorMessage: 'Sample text is required.' };
+    }
+    const emotionalVoiceEnabled = params.emotionalVoiceEnabled !== false;
+    const detectedLanguage = detectReplyLanguage(cleanText, params.language);
+    const detectedEmotion = detectResponseEmotion({
+      replyText: cleanText,
+      language: params.language,
+      emotionHint: params.emotionMode,
+    });
+
+    const res = await this.callElevenLabsTts({
+      cleanText,
+      emotion: detectedEmotion,
+      emotionalVoiceEnabled,
+      ttsEngine: this.config.ttsEngine || 'hunter_tts_ultra_premium',
+      overrideApiKey: params.overrideApiKey,
+      overrideVoiceId: params.overrideVoiceId,
+      bypassCooldown: true,
+      timeoutMs: 12000,
+    });
+
+    return {
+      ok: res.ok,
+      audioBase64: res.audioBase64,
+      audioMimeType: res.audioMimeType,
+      modelIdUsed: res.modelIdUsed,
+      voiceIdUsed: res.voiceIdUsed,
+      detectedEmotion,
+      detectedLanguage,
+      tagApplied: res.tagApplied ?? null,
+      errorStatus: res.errorStatus,
+      errorMessage: res.errorMessage,
+    };
   }
 
   public async orchestrateTts(params: {
@@ -1982,6 +2118,8 @@ export class ZaraAiOrchestrator {
     emotionalVoiceEnabled?: boolean;
     userText?: string;
     language?: string;
+    elevenLabsApiKey?: string;
+    elevenLabsVoiceId?: string;
   }): Promise<OrchestratedTtsResult> {
     const t0 = Date.now();
     const requestedEngine: TtsEngineId =
@@ -2031,7 +2169,20 @@ export class ZaraAiOrchestrator {
       emotionalVoiceEnabled ||
       (Boolean(params.preferExpressive) && ttsEngine !== 'custom_hunter_tts');
 
-    const fullCacheKey = `${ttsEngine}:custom=${customVoiceId || 'none'}:${
+    const voiceCandidates = [
+      params.elevenLabsVoiceId?.trim() || '',
+      process.env.ELEVENLABS_VOICE_ID?.trim() || '',
+      'EXAVITQu4vr4xnSDxMaL',
+    ];
+    const elevenVoiceKey =
+      voiceCandidates.find(
+        (v) => v.length >= 6 && !/^(sk|xi)_/i.test(v) && /^[A-Za-z0-9_-]{6,64}$/.test(v)
+      ) || 'EXAVITQu4vr4xnSDxMaL';
+    const elevenKeyHash = params.elevenLabsApiKey
+      ? crypto.createHash('sha256').update(params.elevenLabsApiKey).digest('hex').slice(0, 10)
+      : 'env';
+
+    const fullCacheKey = `${ttsEngine}:custom=${customVoiceId || 'none'}:el=${elevenVoiceKey}:${elevenKeyHash}:${
       emotionalVoiceEnabled ? detectedEmotion : 'neutral'
     }:${safeVoiceName}:${params.cacheKey}`;
     if (this.ttsAudioCache.has(fullCacheKey)) {
@@ -2098,26 +2249,28 @@ export class ZaraAiOrchestrator {
         emotion: detectedEmotion,
         emotionalVoiceEnabled,
         ttsEngine,
+        overrideApiKey: params.elevenLabsApiKey,
+        overrideVoiceId: params.elevenLabsVoiceId,
         timeoutMs: 9000,
       });
-      if (elevenRes?.audioBase64) {
+      if (elevenRes.ok && elevenRes.audioBase64 && elevenRes.audioMimeType) {
         this.putTtsAudioCache(
           fullCacheKey,
           this.packCachedAudio(elevenRes.audioBase64, elevenRes.audioMimeType)
         );
         const latencyMs = Date.now() - t0;
-        const isFallback = Boolean(customVoiceId) || elevenRes.fallbackUsed;
+        const isFallback = Boolean(customVoiceId) || Boolean(elevenRes.fallbackUsed);
         this.recordEngineSuccess(ttsEngine, latencyMs, isFallback);
         return {
           audioBase64: elevenRes.audioBase64,
           audioMimeType: elevenRes.audioMimeType,
           ttsEngineUsed: ttsEngine,
           providerUsed: 'elevenlabs',
-          modelIdUsed: elevenRes.modelIdUsed,
+          modelIdUsed: elevenRes.modelIdUsed || 'eleven_v3',
           fallbackTriggered: isFallback,
           latencyMs,
           detectedEmotion,
-          emotionalTagApplied: elevenRes.tagApplied,
+          emotionalTagApplied: elevenRes.tagApplied ?? null,
           detectedLanguage,
         };
       }

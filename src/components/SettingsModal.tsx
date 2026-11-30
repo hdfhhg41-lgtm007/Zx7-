@@ -54,6 +54,10 @@ import {
   VolumeX,
   Sliders,
   Upload,
+  EyeOff,
+  KeyRound,
+  Save,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   AiBrainEngineId,
@@ -63,6 +67,7 @@ import {
   CameraFacing,
   CustomVoiceStatus,
   DiagnosticCheckItem,
+  ElevenLabsVoiceStatus,
   IntruderAlertEvent,
   Language,
   MemoryCategory,
@@ -370,7 +375,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     getNativeAndroidAutomationStatus()
   );
   const [wakePhraseDraft, setWakePhraseDraft] = useState(
-    securityConfig.customWakeWord || 'hey zara'
+    securityConfig.customWakeWord || 'hey aaira'
   );
   const [voiceTestNote, setVoiceTestNote] = useState<string | null>(null);
   const [customVoiceStatus, setCustomVoiceStatus] = useState<CustomVoiceStatus | null>(null);
@@ -396,6 +401,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     ok: boolean;
     text: string;
   } | null>(null);
+  const [elevenLabsStatus, setElevenLabsStatus] = useState<ElevenLabsVoiceStatus | null>(null);
+  const [elevenLabsApiKeyDraft, setElevenLabsApiKeyDraft] = useState('');
+  const [showElevenApiKey, setShowElevenApiKey] = useState(false);
+  const [elevenLabsVoiceIdDraft, setElevenLabsVoiceIdDraft] = useState(
+    config.elevenLabsVoiceId || ''
+  );
+  const [elevenLabsTestLang, setElevenLabsTestLang] = useState<
+    'auto' | 'hindi' | 'urdu' | 'english'
+  >('auto');
+  const [isSavingElevenSettings, setIsSavingElevenSettings] = useState(false);
+  const [isTestingElevenVoice, setIsTestingElevenVoice] = useState(false);
+  const [elevenFeedback, setElevenFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const customRecorderRef = useRef<ShortClipRecorderSession | null>(null);
   const sourceAudioInputRef = useRef<HTMLInputElement | null>(null);
   const consentAudioInputRef = useRef<HTMLInputElement | null>(null);
@@ -451,13 +468,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setIntruderLogs(loadIntruderLogs());
       setWaContacts(loadWhatsAppContacts());
       setPinDraft(securityConfig.pinCode || '1234');
-      setWakePhraseDraft(securityConfig.customWakeWord || 'hey zara');
+      setWakePhraseDraft(securityConfig.customWakeWord || 'hey aaira');
       setNativeAuto(getNativeAndroidAutomationStatus());
       setAppToast(null);
       setMicTestError(null);
       queryMobilePermissions().then(setMobilePerms).catch(() => {});
       isPlatformBiometricSupported().then(setBioHardwareSupported).catch(() => {});
       audioService.getCustomVoiceStatus().then(setCustomVoiceStatus).catch(() => {});
+      setElevenFeedback(null);
+      setElevenLabsApiKeyDraft('');
+      setShowElevenApiKey(false);
+      audioService
+        .getElevenLabsVoiceStatus()
+        .then((st) => {
+          setElevenLabsStatus(st);
+          setElevenLabsVoiceIdDraft(
+            config.elevenLabsVoiceId || st.voiceId || st.defaultVoiceId || 'EXAVITQu4vr4xnSDxMaL'
+          );
+        })
+        .catch(() => {});
     } else {
       stopEnrollCamera();
       micTestSessionRef.current?.stopAndDiscard();
@@ -582,7 +611,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setWaPhone(picked[0].phone);
       setAppToast(`Imported ${picked.length} WhatsApp contact(s) from your phone ✓`);
     } else {
-      setAppToast('Type Name + Number above and tap Save Contact so Zara knows them by voice.');
+      setAppToast('Type Name + Number above and tap Save Contact so Aaira knows them by voice.');
     }
   };
 
@@ -1007,7 +1036,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         sourceMimeType: sourceClip.mimeType,
         consentAudioBase64: consentClip.base64,
         consentMimeType: consentClip.mimeType,
-        displayName: 'Zara Pakistani Female Urdu Voice',
+        displayName: 'Aaira Pakistani Female Urdu Voice',
         languageCode: 'ur-PK',
       });
       if (res.ok && res.status) {
@@ -1075,6 +1104,142 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
     } finally {
       setIsUpdatingCustomVoice(false);
+    }
+  };
+
+  const handleSaveElevenLabsSettings = async () => {
+    const cleanVoiceId = elevenLabsVoiceIdDraft.trim();
+    const cleanApiKey = elevenLabsApiKeyDraft.trim();
+
+    if (!cleanApiKey && !elevenLabsStatus?.hasApiKey && !cleanVoiceId) {
+      setElevenFeedback({
+        ok: false,
+        text: 'Enter your ElevenLabs API key and Female Voice ID before saving.',
+      });
+      return;
+    }
+
+    if (cleanVoiceId && (/^(sk|xi)_/i.test(cleanVoiceId) || !/^[A-Za-z0-9_-]{6,64}$/.test(cleanVoiceId))) {
+      setElevenFeedback({
+        ok: false,
+        text: 'Invalid Female Voice ID (enter a Voice ID like EXAVITQu4vr4xnSDxMaL, not an API key).',
+      });
+      return;
+    }
+
+    setIsSavingElevenSettings(true);
+    setElevenFeedback(null);
+    try {
+      const res = await audioService.saveElevenLabsVoiceSettings({
+        apiKey: cleanApiKey || undefined,
+        voiceId: cleanVoiceId || undefined,
+      });
+      if (!res.ok) {
+        setElevenFeedback({
+          ok: false,
+          text: res.error || 'Could not save ElevenLabs voice settings.',
+        });
+        return;
+      }
+
+      if (cleanVoiceId) {
+        onUpdateConfig({ elevenLabsVoiceId: cleanVoiceId });
+      }
+      if (res.status) {
+        setElevenLabsStatus(res.status);
+      }
+      setElevenLabsApiKeyDraft('');
+      setShowElevenApiKey(false);
+
+      const storageDesc =
+        res.status?.storageMode === 'android_keystore'
+          ? 'encrypted in Android Keystore'
+          : 'saved in secure server session';
+      setElevenFeedback({
+        ok: true,
+        text: `ElevenLabs settings saved (${storageDesc}). Tap Test Voice to verify speech playback.`,
+      });
+      setAppToast('ElevenLabs Voice Settings Saved ✓');
+    } finally {
+      setIsSavingElevenSettings(false);
+    }
+  };
+
+  const handleTestElevenLabsVoice = async () => {
+    if (isTestingElevenVoice) {
+      audioService.stopAudio(true);
+      setIsTestingElevenVoice(false);
+      return;
+    }
+
+    const cleanVoiceId = (
+      elevenLabsVoiceIdDraft ||
+      elevenLabsStatus?.voiceId ||
+      'EXAVITQu4vr4xnSDxMaL'
+    ).trim();
+    const cleanApiKey = elevenLabsApiKeyDraft.trim();
+
+    if (!cleanApiKey && !elevenLabsStatus?.hasApiKey) {
+      setElevenFeedback({
+        ok: false,
+        text: 'Please enter your ElevenLabs API key first, then tap Test Voice.',
+      });
+      return;
+    }
+
+    audioService.unlock();
+    setIsTestingElevenVoice(true);
+    setElevenFeedback(null);
+    try {
+      const res = await audioService.testElevenLabsVoice({
+        language: elevenLabsTestLang,
+        voiceId: cleanVoiceId,
+        apiKey: cleanApiKey || undefined,
+        emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
+        emotionMode: config.emotionMode || 'apnapan',
+      });
+
+      if (res.status) {
+        setElevenLabsStatus(res.status);
+      }
+      if (res.ok) {
+        if (cleanVoiceId) {
+          onUpdateConfig({ elevenLabsVoiceId: cleanVoiceId });
+        }
+        setElevenFeedback({
+          ok: true,
+          text: res.message,
+        });
+        setAppToast('ElevenLabs Female Voice Connected ✓');
+      } else {
+        setElevenFeedback({
+          ok: false,
+          text: res.error || 'ElevenLabs test failed. Verify your API key and Female Voice ID.',
+        });
+      }
+    } finally {
+      setIsTestingElevenVoice(false);
+    }
+  };
+
+  const handleClearElevenLabsSettings = async () => {
+    setIsSavingElevenSettings(true);
+    setElevenFeedback(null);
+    try {
+      const res = await audioService.clearElevenLabsVoiceSettings();
+      setElevenLabsApiKeyDraft('');
+      setElevenLabsVoiceIdDraft('');
+      onUpdateConfig({ elevenLabsVoiceId: '' });
+      if (res.status) {
+        setElevenLabsStatus(res.status);
+      }
+      setElevenFeedback({
+        ok: true,
+        text: 'Stored ElevenLabs key cleared from secure storage.',
+      });
+      setAppToast('ElevenLabs key cleared ✓');
+    } finally {
+      setIsSavingElevenSettings(false);
     }
   };
 
@@ -1326,7 +1491,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     audioService.unlock();
     audioService.playChime('activate');
     const finalLabel =
-      schedLabel.trim() || (schedType === 'work' ? 'Kaam par jana hai' : 'Zara Mobile Alarm');
+      schedLabel.trim() || (schedType === 'work' ? 'Kaam par jana hai' : 'Aaira Mobile Alarm');
     onAddSchedule({
       time24: schedTime,
       label: finalLabel,
@@ -1407,7 +1572,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return;
     }
     const msg =
-      quickChatText.trim() || 'زارا یہ تصویر دیکھو اور مجھے بتاؤ اس میں کیا ہے!';
+      quickChatText.trim() || 'آئرہ یہ تصویر دیکھو اور مجھے بتاؤ اس میں کیا ہے!';
     const photo = quickPhotoDataUrl || undefined;
     setQuickChatText('');
     setQuickPhotoDataUrl(null);
@@ -1415,7 +1580,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     audioService.unlock();
     try {
       await onSendInlineChat(msg, photo);
-      setAppToast('Sent to Zara & AI Studio ✓');
+      setAppToast('Sent to Aaira & AI Studio ✓');
     } finally {
       setIsSendingInline(false);
     }
@@ -1440,7 +1605,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
-                Zara Settings · Full Authority
+                Aaira AI Settings · Full Authority
               </h2>
               <p className="text-[11px] text-cyan-300 font-mono tabular-nums truncate">
                 {clock.time12WithSec} · {onlineState ? 'Online' : 'Offline Mode'}
@@ -1504,7 +1669,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="min-w-0">
                     <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
                       <Power className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Zara App Master Functions ON</span>
+                      <span>Aaira Master Functions ON</span>
                     </div>
                     <p className="text-[10px] text-emerald-200/90 mt-0.5 leading-relaxed">
                       Enable continuous voice listening, auto-speak, emotions, self-check updates,
@@ -1520,7 +1685,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     setEnablingAllBusy(true);
                     try {
                       await onEnableAllFunctions();
-                      setAppToast('All Zara Functions Turned ON ✓');
+                      setAppToast('All Aaira Functions Turned ON ✓');
                     } finally {
                       setEnablingAllBusy(false);
                     }
@@ -1531,7 +1696,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span>
                     {enablingAllBusy
                       ? 'Enabling All Functions...'
-                      : 'Turn All Zara Functions ON ✓'}
+                      : 'Turn All Aaira Functions ON ✓'}
                   </span>
                 </button>
                 <div className="grid grid-cols-3 gap-1.5 text-[10px] text-slate-300 pt-0.5">
@@ -1680,6 +1845,234 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {config.emotionalVoiceEnabled !== false ? 'ENABLED' : 'DISABLED'}
                   </span>
                 </button>
+
+                {/* ElevenLabs API Key & Female Voice Configuration (Android Keystore + Secure Proxy) */}
+                <div className="p-3 rounded-xl bg-slate-950/95 border border-cyan-500/40 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-cyan-300 flex items-center gap-1.5">
+                        <KeyRound className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                        <span>ElevenLabs Voice Settings</span>
+                      </div>
+                      <div className="text-[10px] text-slate-300/90 mt-0.5 leading-relaxed">
+                        {elevenLabsStatus?.hasApiKey
+                          ? `${
+                              elevenLabsStatus.apiKeyPreview || 'Key saved'
+                            } · ${
+                              elevenLabsStatus.storageMode === 'android_keystore'
+                                ? elevenLabsStatus.hardwareBacked
+                                  ? 'Android Keystore (Hardware AES-256)'
+                                  : 'Android Keystore (Encrypted)'
+                                : elevenLabsStatus.storageMode === 'server_env'
+                                ? 'Server Secret Configured'
+                                : 'Secure Server Proxy'
+                            }`
+                          : 'Configure your ElevenLabs API key and Female Voice ID for Hindi, Urdu & English.'}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 border ${
+                        elevenLabsStatus?.connectionStatus === 'connected'
+                          ? 'bg-emerald-950/90 border-emerald-400/60 text-emerald-200'
+                          : elevenLabsStatus?.connectionStatus === 'error'
+                          ? 'bg-rose-950/90 border-rose-400/60 text-rose-200'
+                          : elevenLabsStatus?.hasApiKey
+                          ? 'bg-cyan-950/90 border-cyan-400/60 text-cyan-200'
+                          : 'bg-slate-900 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {elevenLabsStatus?.connectionStatus === 'connected'
+                        ? 'Connected'
+                        : elevenLabsStatus?.connectionStatus === 'error'
+                        ? 'Error'
+                        : elevenLabsStatus?.hasApiKey
+                        ? 'Saved'
+                        : 'Not Set'}
+                    </span>
+                  </div>
+
+                  {/* ElevenLabs API Key Field */}
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="elevenlabs-api-key-input"
+                      className="block text-[11px] font-bold text-slate-200"
+                    >
+                      ElevenLabs API Key
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        id="elevenlabs-api-key-input"
+                        type={showElevenApiKey ? 'text' : 'password'}
+                        value={elevenLabsApiKeyDraft}
+                        onChange={(e) => setElevenLabsApiKeyDraft(e.target.value)}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={
+                          elevenLabsStatus?.hasApiKey
+                            ? `Saved (${elevenLabsStatus.apiKeyPreview || 'encrypted'}) — enter new key to replace`
+                            : 'sk_...'
+                        }
+                        className="flex-1 min-h-[42px] px-3 rounded-xl bg-slate-900 border border-slate-700 focus:border-cyan-400 text-xs text-white placeholder:text-slate-500 font-mono outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowElevenApiKey((prev) => !prev)}
+                        aria-label={showElevenApiKey ? 'Hide ElevenLabs API key' : 'Show ElevenLabs API key'}
+                        className="min-h-[42px] min-w-[42px] px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        {showElevenApiKey ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Female Voice ID Field + Quick Female Presets */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="elevenlabs-voice-id-input"
+                        className="block text-[11px] font-bold text-slate-200"
+                      >
+                        Female Voice ID
+                      </label>
+                      <span className="text-[10px] text-slate-400">
+                        Default: EXAVITQu4vr4xnSDxMaL
+                      </span>
+                    </div>
+                    <input
+                      id="elevenlabs-voice-id-input"
+                      type="text"
+                      value={elevenLabsVoiceIdDraft}
+                      onChange={(e) => setElevenLabsVoiceIdDraft(e.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="EXAVITQu4vr4xnSDxMaL"
+                      className="w-full min-h-[42px] px-3 rounded-xl bg-slate-900 border border-slate-700 focus:border-cyan-400 text-xs text-white placeholder:text-slate-500 font-mono outline-none"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: 'Sarah (Warm)', id: 'EXAVITQu4vr4xnSDxMaL' },
+                        { label: 'Rachel (Clear)', id: '21m00Tcm4TlvDq8ikWAM' },
+                        { label: 'Aria (Expressive)', id: '9BWtsMINqrJLrRacOk9x' },
+                      ].map((preset) => {
+                        const activePreset = elevenLabsVoiceIdDraft.trim() === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => setElevenLabsVoiceIdDraft(preset.id)}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors ${
+                              activePreset
+                                ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                                : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-cyan-400/50'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Test Language Selector (Hindi, Urdu, English) */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[10px] font-bold text-slate-300">
+                      Test Speech Language:
+                    </span>
+                    <div className="flex gap-1">
+                      {(
+                        [
+                          { id: 'auto', label: 'Auto' },
+                          { id: 'urdu', label: 'Urdu' },
+                          { id: 'hindi', label: 'Hindi' },
+                          { id: 'english', label: 'English' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setElevenLabsTestLang(opt.id)}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                            elevenLabsTestLang === opt.id
+                              ? 'bg-pink-600 border-pink-400 text-white'
+                              : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Save Settings / Test Voice / Clear Buttons */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={isSavingElevenSettings}
+                      onClick={handleSaveElevenLabsSettings}
+                      className="min-h-[42px] px-3 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-60 text-slate-950 text-[11px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isSavingElevenSettings ? 'Saving...' : 'Save Settings'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleTestElevenLabsVoice}
+                      className="min-h-[42px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      {isTestingElevenVoice ? (
+                        <>
+                          <Square className="w-3.5 h-3.5 shrink-0" />
+                          <span>Stop Test</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3.5 h-3.5 shrink-0" />
+                          <span>Test Voice</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isSavingElevenSettings || !elevenLabsStatus?.hasApiKey}
+                      onClick={handleClearElevenLabsSettings}
+                      className="col-span-2 sm:col-span-1 min-h-[42px] px-3 py-2 rounded-xl bg-slate-900 hover:bg-rose-950/70 disabled:opacity-45 border border-rose-500/40 text-rose-200 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Clear Key</span>
+                    </button>
+                  </div>
+
+                  {(elevenFeedback || elevenLabsStatus?.statusMessage) && (
+                    <div
+                      className={`px-2.5 py-2 rounded-xl border text-[11px] font-semibold flex items-start gap-1.5 ${
+                        elevenFeedback
+                          ? elevenFeedback.ok
+                            ? 'bg-emerald-950/85 border-emerald-400/50 text-emerald-100'
+                            : 'bg-rose-950/85 border-rose-400/50 text-rose-100'
+                          : elevenLabsStatus?.connectionStatus === 'error'
+                          ? 'bg-rose-950/85 border-rose-400/50 text-rose-100'
+                          : 'bg-slate-900/90 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      {elevenFeedback?.ok || elevenLabsStatus?.connectionStatus === 'connected' ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0 mt-0.5" />
+                      ) : elevenFeedback && !elevenFeedback.ok ? (
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-300 shrink-0 mt-0.5" />
+                      ) : (
+                        <ShieldCheck className="w-3.5 h-3.5 text-cyan-300 shrink-0 mt-0.5" />
+                      )}
+                      <span className="leading-snug">
+                        {elevenFeedback ? elevenFeedback.text : elevenLabsStatus?.statusMessage}
+                      </span>
+                    </div>
+                  )}
+                </div>
 
                 {/* Pakistani Female Replicated Voice (Google Gemini Voice Replication) */}
                 <div className="p-3 rounded-xl bg-slate-950/90 border border-emerald-500/35 space-y-2.5">
@@ -2165,7 +2558,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onUpdateSecurity({ wakeWordOnlyMode: nextGate });
                       setAppToast(
                         nextGate
-                          ? `Speech Recognition set to Wake-Word Gate ("${securityConfig.customWakeWord || 'hey zara'}")`
+                          ? `Speech Recognition set to Wake-Word Gate ("${securityConfig.customWakeWord || 'hey aaira'}")`
                           : 'Speech Recognition set to Continuous Hands-Free ✓'
                       );
                     }}
@@ -2308,7 +2701,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     onClick={() => {
                       const next = !(securityConfig.lowPowerWakeWordEnabled ?? true);
-                      const phrase = wakePhraseDraft.trim().toLowerCase() || 'hey zara';
+                      const phrase = wakePhraseDraft.trim().toLowerCase() || 'hey aaira';
                       onUpdateSecurity({
                         lowPowerWakeWordEnabled: next,
                         customWakeWord: phrase,
@@ -2349,13 +2742,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     aria-label="Wake-Word Phrase"
                     value={wakePhraseDraft}
                     onChange={(e) => setWakePhraseDraft(e.target.value)}
-                    placeholder="Wake phrase (e.g. hey zara)"
+                    placeholder="Wake phrase (e.g. hey aaira)"
                     className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-slate-950 border border-white/15 text-xs text-white focus:outline-none focus:border-emerald-400"
                   />
                   <button
                     type="button"
                     onClick={() => {
-                      const clean = wakePhraseDraft.trim().toLowerCase() || 'hey zara';
+                      const clean = wakePhraseDraft.trim().toLowerCase() || 'hey aaira';
                       setWakePhraseDraft(clean);
                       onUpdateSecurity({ customWakeWord: clean, lowPowerWakeWordEnabled: true });
                       onUpdateConfig({ wakeWordEnabled: true });
@@ -2844,7 +3237,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="text"
                     value={quickChatText}
                     onChange={(e) => setQuickChatText(e.target.value)}
-                    placeholder="Type message or command for Zara..."
+                    placeholder="Type message or command for Aaira..."
                     className="flex-1 min-w-0 min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-950 border border-white/15 text-xs text-white focus:outline-none focus:border-pink-400"
                   />
                   <button
@@ -2900,7 +3293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       if (next) {
                         zaraVision.startCamera('user').catch(() => {});
                         setAppToast(
-                          'Ambient Auto-Vision ON — Zara can see you when Camera is active ✓'
+                          'Ambient Auto-Vision ON — Aaira can see you when Camera is active ✓'
                         );
                       } else {
                         zaraVision.stop();
@@ -3345,7 +3738,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="min-h-[38px] py-1.5 px-2.5 rounded-xl bg-slate-950 border border-rose-500/40 hover:bg-rose-950/60 text-rose-200 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <PowerOff className="w-3.5 h-3.5 shrink-0" />
-                    <span>Close Zara</span>
+                    <span>Close Aaira</span>
                   </button>
                 </div>
               </form>
@@ -3550,7 +3943,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Android Settings Info (WebAPK vs Chrome):
                   </div>
                   <p>
-                    Android ki <strong>Zara AI → App permissions</strong> screen par sirf{' '}
+                    Android ki <strong>Aaira AI → App permissions</strong> screen par sirf{' '}
                     <strong>Notifications</strong> dikhta hai kyunki Mic, Camera aur GPS{' '}
                     <strong>Google Chrome</strong> ki permissions ke andar manage hote hain — aur{' '}
                     <strong>&ldquo;Pause app activity if unused&rdquo; ko OFF</strong> zaroor rakhein
@@ -3576,7 +3969,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="min-h-[34px] px-2 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer"
                   >
                     <Smartphone className="w-3 h-3 shrink-0" />
-                    <span>Zara App Info</span>
+                    <span>Aaira App Info</span>
                   </button>
                   <button
                     type="button"
@@ -3684,7 +4077,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         setAppToast(
                           res.ok
                             ? `Accessibility executed: ${act.label} ✓`
-                            : res.reason || 'Install Zara APK & turn on Accessibility Service.'
+                            : res.reason || 'Install Aaira APK & turn on Accessibility Service.'
                         );
                       }}
                       className="min-h-[32px] px-1 py-1 rounded-lg bg-slate-950 hover:bg-cyan-950 border border-cyan-500/35 text-[10px] font-bold text-cyan-200 cursor-pointer"
@@ -3705,7 +4098,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           `Screen Read ✓ (${snap.packageName || 'Android'}): ${snap.screenSummary.slice(0, 90)}`
                         );
                       } else {
-                        setAppToast(snap.error || 'Enable Zara Accessibility in Android Settings.');
+                        setAppToast(snap.error || 'Enable Aaira Accessibility in Android Settings.');
                       }
                     }}
                     className="min-h-[34px] py-1.5 px-2.5 rounded-xl bg-slate-950 hover:bg-cyan-950 border border-cyan-500/40 text-cyan-200 text-[10px] font-bold cursor-pointer"
@@ -3728,7 +4121,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         setAppToast(
                           st.notificationAccessGranted
                             ? 'Notification Access ACTIVE ✓ (No unread alerts yet)'
-                            : 'Install Zara APK to enable Android Notification Access.'
+                            : 'Install Aaira APK to enable Android Notification Access.'
                         );
                       }
                     }}
@@ -3769,7 +4162,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <span>Low-Power Custom Wake-Word Engine</span>
                     </div>
                     <div className="text-[10px] text-indigo-200 mt-0.5">
-                      16kHz adaptive VAD energy gate sleeps during silence &amp; wakes Zara instantly on your phrase
+                      16kHz adaptive VAD energy gate sleeps during silence &amp; wakes Aaira instantly on your phrase
                     </div>
                   </div>
                   <button
@@ -3778,13 +4171,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       const next = !(securityConfig.lowPowerWakeWordEnabled ?? true);
                       onUpdateSecurity({
                         lowPowerWakeWordEnabled: next,
-                        customWakeWord: wakePhraseDraft.trim().toLowerCase() || 'hey zara',
+                        customWakeWord: wakePhraseDraft.trim().toLowerCase() || 'hey aaira',
                       });
                       setNativeLowPowerWakeWord(next, wakePhraseDraft);
                       setNativeAuto(getNativeAndroidAutomationStatus());
                       setAppToast(
                         next
-                          ? `Low-Power Wake-Word ON ("${wakePhraseDraft.trim() || 'hey zara'}") ✓`
+                          ? `Low-Power Wake-Word ON ("${wakePhraseDraft.trim() || 'hey aaira'}") ✓`
                           : 'Low-Power Wake-Word Paused'
                       );
                     }}
@@ -3803,13 +4196,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="text"
                     value={wakePhraseDraft}
                     onChange={(e) => setWakePhraseDraft(e.target.value)}
-                    placeholder="Custom wake phrase (e.g. hey zara)"
+                    placeholder="Custom wake phrase (e.g. hey aaira)"
                     className="flex-1 px-3 py-1.5 rounded-xl bg-slate-950 border border-indigo-500/35 text-xs text-white focus:outline-none focus:border-indigo-400"
                   />
                   <button
                     type="button"
                     onClick={() => {
-                      const clean = wakePhraseDraft.trim().toLowerCase() || 'hey zara';
+                      const clean = wakePhraseDraft.trim().toLowerCase() || 'hey aaira';
                       setWakePhraseDraft(clean);
                       onUpdateSecurity({
                         customWakeWord: clean,
@@ -3826,7 +4219,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
-                  {['hey zara', 'zara', 'suno zara', 'zara jaan'].map((preset) => (
+                  {['hey aaira', 'aaira', 'suno aaira', 'aaira jaan'].map((preset) => (
                     <button
                       key={preset}
                       type="button"
@@ -3847,7 +4240,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-indigo-500/25">
                   <div className="min-w-0">
                     <div className="text-[11px] font-bold text-indigo-100">
-                      Wake-Word Gate Mode (Require &ldquo;{securityConfig.customWakeWord || 'hey zara'}&rdquo;)
+                      Wake-Word Gate Mode (Require &ldquo;{securityConfig.customWakeWord || 'hey aaira'}&rdquo;)
                     </div>
                     <div className="text-[10px] text-slate-400">
                       When ON, background speech is ignored unless your wake phrase is spoken first.
@@ -3860,7 +4253,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onUpdateSecurity({ wakeWordOnlyMode: nextGate });
                       setAppToast(
                         nextGate
-                          ? `Wake-Word Gate ON — say "${securityConfig.customWakeWord || 'hey zara'}" first`
+                          ? `Wake-Word Gate ON — say "${securityConfig.customWakeWord || 'hey aaira'}" first`
                           : 'Wake-Word Gate OFF — all spoken speech is heard directly'
                       );
                     }}
@@ -3881,12 +4274,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="min-w-0">
                     <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
                       <Sparkles className="w-4 h-4 text-fuchsia-400 shrink-0" />
-                      <span>Autonomous Zara, Self-Check &amp; Auto-Update</span>
+                      <span>Autonomous Aaira, Self-Check &amp; Auto-Update</span>
                     </div>
                     <div className="text-[10px] text-fuchsia-200 mt-0.5">
                       {liveUpdateReport
                         ? `v${liveUpdateReport.currentVersion} · Health ${liveUpdateReport.healthScore}% · ${liveUpdateReport.pendingRuntimeCount} runtime updates ready`
-                        : 'ज़ारा खुद अपना ऐप चेक करे, नई अपडेट बताए और खुद-ब-खुद अपडेट व बातें करे'}
+                        : 'आयरा खुद अपना ऐप चेक करे, नई अपडेट बताए और खुद-ब-खुद अपडेट व बातें करे'}
                     </div>
                   </div>
                 </div>
@@ -3964,7 +4357,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         const next = config.proactiveContinueLastTopic === false;
                         onUpdateConfig({ proactiveContinueLastTopic: next });
                         setAppToast(
-                          next ? 'Zara will continue from your last conversation ✓' : 'Fresh check-ins only'
+                          next ? 'Aaira will continue from your last conversation ✓' : 'Fresh check-ins only'
                         );
                       }}
                       className={`min-h-[34px] px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer ${
@@ -4001,8 +4394,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onUpdateConfig({ busyQuietMode: next });
                         setAppToast(
                           next
-                            ? 'Busy Quiet Mode ON — Zara waits quietly until you talk first'
-                            : 'Busy Quiet Mode OFF — Zara checks in warmly'
+                            ? 'Busy Quiet Mode ON — Aaira waits quietly until you talk first'
+                            : 'Busy Quiet Mode OFF — Aaira checks in warmly'
                         );
                       }}
                       className={`min-h-[34px] px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer ${
@@ -4028,7 +4421,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         if (report) {
                           setLiveUpdateReport(report);
                           setSelfUpdateMessage(report.spokenReportHi);
-                          setAppToast(`Checked Zara v${report.currentVersion} (${report.healthScore}%) ✓`);
+                          setAppToast(`Checked Aaira v${report.currentVersion} (${report.healthScore}%) ✓`);
                           await audioService.speakText(report.spokenReportHi, {
                             language,
                             rate: config.voiceSpeed,
@@ -4066,7 +4459,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }}
                     className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[10px] font-extrabold cursor-pointer disabled:opacity-50"
                   >
-                    {selfUpdateBusy ? 'Updating...' : 'Auto-Update Zara Now'}
+                    {selfUpdateBusy ? 'Updating...' : 'Auto-Update Aaira Now'}
                   </button>
                 </div>
 
@@ -4146,7 +4539,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         Owner-Only Face Lock Verification
                       </div>
                       <div className="text-[10px] text-cyan-200">
-                        Opens camera on Zara launch, scans Owner &amp; sends welcome text
+                        Opens camera on Aaira launch, scans Owner &amp; sends welcome text
                       </div>
                     </div>
                   </div>
@@ -4260,7 +4653,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <span>Anti-Touch &amp; Anti-Theft Phone Lock</span>
                     </div>
                     <p className="text-[11px] text-rose-200/90 mt-1 leading-relaxed">
-                      If anyone touches your phone or tries wrong login, Zara immediately locks the
+                      If anyone touches your phone or tries wrong login, Aaira immediately locks the
                       screen, captures GPS coords, and warns in voice: &ldquo;Aapka koi phone use kar raha hai!&rdquo;
                     </p>
                   </div>
@@ -4420,45 +4813,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-extrabold text-cyan-300 flex items-center gap-1.5">
                     <Activity className="w-4 h-4" />
-                    <span>Zara App &amp; Mobile Issue Doctor</span>
-                  </span>
-                  <button
-                    type="button"
-                    disabled={isRunningDiag}
-                    onClick={() => handleRunHealthDoctor(true)}
-                    className="min-h-[34px] px-3 py-1 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isRunningDiag ? 'animate-spin' : ''}`} />
-                    <span>{isRunningDiag ? 'Checking...' : 'Check & Speak'}</span>
-                  </button>
+                      <span>Aaira App &amp; Mobile Issue Doctor</span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isRunningDiag}
+                      onClick={() => handleRunHealthDoctor(true)}
+                      className="min-h-[34px] px-3 py-1 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRunningDiag ? 'animate-spin' : ''}`} />
+                      <span>{isRunningDiag ? 'Checking...' : 'Check & Speak'}</span>
+                    </button>
+                  </div>
+
+                  {diagSummary && (
+                    <p className="text-xs text-emerald-100 bg-slate-950/85 border border-slate-800 rounded-xl p-2.5 leading-relaxed">
+                      {diagSummary}
+                    </p>
+                  )}
                 </div>
 
-                {diagSummary && (
-                  <p className="text-xs text-emerald-100 bg-slate-950/85 border border-slate-800 rounded-xl p-2.5 leading-relaxed">
-                    {diagSummary}
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                {diagChecks.map((chk) => (
-                  <div
-                    key={chk.id}
-                    className={`p-3 rounded-2xl border flex items-center justify-between gap-2 ${
-                      chk.status === 'healthy'
-                        ? 'bg-slate-900/80 border-slate-800'
-                        : chk.status === 'warning'
-                        ? 'bg-amber-950/40 border-amber-500/45'
-                        : 'bg-rose-950/50 border-rose-500/50'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-xs font-bold text-white">
-                        <span>{chk.name}</span>
-                        <span className="text-[10px] font-normal text-slate-400">
-                          · {chk.target === 'zara' ? 'Zara System' : 'Your Mobile'}
-                        </span>
-                      </div>
+                <div className="space-y-2">
+                  {diagChecks.map((chk) => (
+                    <div
+                      key={chk.id}
+                      className={`p-3 rounded-2xl border flex items-center justify-between gap-2 ${
+                        chk.status === 'healthy'
+                          ? 'bg-slate-900/80 border-slate-800'
+                          : chk.status === 'warning'
+                          ? 'bg-amber-950/40 border-amber-500/45'
+                          : 'bg-rose-950/50 border-rose-500/50'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-xs font-bold text-white">
+                          <span>{chk.name}</span>
+                          <span className="text-[10px] font-normal text-slate-400">
+                            · {chk.target === 'zara' ? 'Aaira System' : 'Your Mobile'}
+                          </span>
+                        </div>
                       <div className="text-[11px] text-slate-300 mt-0.5">{chk.detail}</div>
                       {chk.status !== 'healthy' && (
                         <div className="text-[11px] text-amber-200 mt-0.5">{chk.urduSummary}</div>
@@ -4546,7 +4939,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div>
                   <label className="text-[10px] text-slate-400 block mb-1">
-                    What should Zara remind you?
+                    What should Aaira remind you?
                   </label>
                   <input
                     type="text"
@@ -4805,7 +5198,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="w-16 h-16 rounded-full bg-gradient-to-br from-cyan-600 via-teal-700 to-[#0e0720] border-2 border-cyan-300 shadow-[0_0_24px_rgba(34,211,238,0.5)] flex flex-col items-center justify-center shrink-0">
                     <CircleDot className="w-5 h-5 text-cyan-100" />
                     <span className="text-[10px] font-black text-white tracking-wider mt-0.5">
-                      ZARA
+                      AAIRA
                     </span>
                   </div>
                   <div className="min-w-0">
@@ -4882,7 +5275,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span>All Emotions, Moods &amp; Voice Controls Open</span>
                   </div>
                   <p className="text-[10px] text-slate-300 mt-0.5 leading-relaxed">
-                    Change Zara&apos;s emotions, anger/love mood, voice profiles, nickname &amp; languages freely.
+                    Change Aaira&apos;s emotions, anger/love mood, voice profiles, nickname &amp; languages freely.
                   </p>
                 </div>
                 {!ownerAuth.isOwnerVerified && (
@@ -4935,7 +5328,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-pink-300 flex items-center gap-1.5">
                         <Heart className="w-3.5 h-3.5 fill-pink-500 text-pink-500" />
-                        <span>Zara&apos;s Intimacy &amp; Flirty Mood</span>
+                        <span>Aaira&apos;s Companion &amp; Expressive Mood</span>
                       </span>
                       <span className="text-[10px] text-pink-400 font-mono tabular-nums">
                         Bond {config.affectionLevel}%
@@ -5186,7 +5579,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     <div className="text-xs font-bold text-pink-300 flex items-center gap-1.5">
                       <BookOpen className="w-3.5 h-3.5" />
-                      <span>Add Something for Zara to Remember Forever</span>
+                      <span>Add Something for Aaira to Remember Forever</span>
                     </div>
                     <input
                       type="text"

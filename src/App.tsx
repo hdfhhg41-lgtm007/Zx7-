@@ -74,7 +74,7 @@ class ModalErrorBoundary extends React.Component<
   }
 }
 
-import { audioService } from './services/audioService';
+import { audioService, AssistantPlaybackState } from './services/audioService';
 import {
   DEFAULT_ZARA_HOME_PORTRAIT_ID,
   isBuiltin2DPortraitId,
@@ -314,6 +314,9 @@ export default function App() {
   };
 
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [playbackState, setPlaybackState] = useState<AssistantPlaybackState>(() =>
+    audioService.getPlaybackState()
+  );
   const [isHomeMicActive, setIsHomeMicActive] = useState(false);
   const [isThinkingHome, setIsThinkingHome] = useState(false);
   const [homeMicVol, setHomeMicVol] = useState(0);
@@ -386,6 +389,7 @@ export default function App() {
       voiceSpeed: 1.03,
       voiceGender: 'female',
       voiceName: 'Zephyr',
+      elevenLabsVoiceId: '',
       emotionalVoiceEnabled: true,
       avatarOutfit: 'cyber_rose',
       portraitId: DEFAULT_ZARA_HOME_PORTRAIT_ID,
@@ -426,6 +430,12 @@ export default function App() {
           voicePitch:
             Number.isFinite(pitchNum) && pitchNum >= 0.5 && pitchNum <= 1.5 ? pitchNum : 1.05,
           voiceName: normalizeToFemaleVoiceName(parsed?.voiceName),
+          elevenLabsVoiceId:
+            typeof parsed?.elevenLabsVoiceId === 'string' &&
+            !/^(sk|xi)_/i.test(parsed.elevenLabsVoiceId.trim()) &&
+            /^[A-Za-z0-9_-]{6,64}$/.test(parsed.elevenLabsVoiceId.trim())
+              ? parsed.elevenLabsVoiceId.trim()
+              : '',
           emotionalVoiceEnabled: parsed?.emotionalVoiceEnabled ?? true,
           avatarOutfit: parsed?.avatarOutfit || 'cyber_rose',
           portraitId:
@@ -477,7 +487,7 @@ export default function App() {
       faceLockEnabled: false,
       biometricLockEnabled: false,
       antiTheftGpsEnabled: true,
-      customWakeWord: 'hey zara',
+      customWakeWord: 'hey aaira',
       lowPowerWakeWordEnabled: true,
       wakeWordOnlyMode: false,
       autoLockOnIntruder: true,
@@ -487,12 +497,13 @@ export default function App() {
       const saved = localStorage.getItem(SECURITY_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
+        const savedWake = String(parsed?.customWakeWord || '').trim();
         return {
           ...secDefaults,
           ...parsed,
           ownerName: parsed?.ownerName || 'Malaysia wala badshah',
           autoLockOnIntruder: parsed?.autoLockOnIntruder ?? true,
-          customWakeWord: parsed?.customWakeWord || 'hey zara',
+          customWakeWord: savedWake && savedWake.toLowerCase() !== 'hey zara' ? savedWake : 'hey aaira',
           lowPowerWakeWordEnabled: parsed?.lowPowerWakeWordEnabled ?? true,
           wakeWordOnlyMode: parsed?.wakeWordOnlyMode ?? false,
           voiceControlEnabled: parsed?.voiceControlEnabled ?? true,
@@ -528,7 +539,7 @@ export default function App() {
   const createDefaultOwnerWelcome = (): ChatMessage => ({
     id: 'init-1',
     sender: 'zara',
-    text: 'Assalam o Alaikum. Zara ready hai — voice ya message se baat shuru karein.',
+    text: 'Assalam o Alaikum! Main Aaira hoon — aapki dil se baat karne wali AI companion. Bolo jaan, kya haal hai?',
     timestamp: getMobileClockSnapshot().shortTime12,
     createdAtMs: Date.now(),
     language: 'urdu',
@@ -537,7 +548,7 @@ export default function App() {
   const createDefaultGuestWelcome = (): ChatMessage => ({
     id: 'guest-init-1',
     sender: 'zara',
-    text: 'Assalam o Alaikum! Main Zara hoon, aapki AI voice assistant. Batayein aaj main aapki kya madad karoon?',
+    text: 'Assalam o Alaikum! Main Aaira hoon, aapki expressive female AI companion. Batayein aaj kaise madad karoon?',
     timestamp: getMobileClockSnapshot().shortTime12,
     createdAtMs: Date.now(),
     language: 'urdu',
@@ -600,6 +611,7 @@ export default function App() {
 
   useEffect(() => {
     audioService.setPreferredTtsEngine(config.ttsEngine || 'hunter_tts_ultra_premium');
+    audioService.setPreferredElevenLabsVoiceId(config.elevenLabsVoiceId || '');
     const timer = window.setTimeout(() => {
       try {
         localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(config));
@@ -611,7 +623,7 @@ export default function App() {
   useEffect(() => {
     setNativeLowPowerWakeWord(
       securityConfig.lowPowerWakeWordEnabled ?? true,
-      securityConfig.customWakeWord || 'hey zara'
+      securityConfig.customWakeWord || 'hey aaira'
     );
     const timer = window.setTimeout(() => {
       try {
@@ -629,7 +641,7 @@ export default function App() {
       audioService.playChime('activate');
       screenKeepAlive.enable();
       setHomeStatusBanner(
-        `🎤 Wake-Word "${detail.phrase || securityConfig.customWakeWord || 'hey zara'}" Active — Zara Listening!`
+        `Wake-Word "${detail.phrase || securityConfig.customWakeWord || 'hey aaira'}" Active — Aaira Listening!`
       );
       if (alwaysOnVoiceEnabled && alwaysOnRef.current && !alwaysOnRef.current.isRunning()) {
         alwaysOnRef.current.start();
@@ -643,7 +655,7 @@ export default function App() {
   useEffect(() => {
     alwaysOnRef.current?.setWakeWordConfig(
       Boolean(securityConfig.wakeWordOnlyMode),
-      securityConfig.customWakeWord || 'hey zara'
+      securityConfig.customWakeWord || 'hey aaira'
     );
   }, [securityConfig.wakeWordOnlyMode, securityConfig.customWakeWord]);
 
@@ -806,7 +818,8 @@ export default function App() {
 
     const interval = window.setInterval(async () => {
       const now = Date.now();
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      const isHidden = typeof document !== 'undefined' && document.visibilityState !== 'visible';
+      if (isHidden && (!alwaysOnVoiceEnabled || !isAlwaysOnRunning || config.proactiveAllowInHandsFree === false)) {
         return;
       }
       if (alwaysOnVoiceEnabled && config.proactiveAllowInHandsFree === false) {
@@ -871,7 +884,7 @@ export default function App() {
           createdAtMs: now,
           language,
           assistantId: 'zara',
-          assistantLabel: 'Main Zara AI',
+          assistantLabel: 'Aaira AI',
         },
       ]);
       setHomeStatusBanner(proactive.text.slice(0, 72));
@@ -908,6 +921,7 @@ export default function App() {
     config.userNickname,
     config.romanceIntensity,
     alwaysOnVoiceEnabled,
+    isAlwaysOnRunning,
     isHomeMicActive,
     isThinkingHome,
     showAudioCall,
@@ -985,7 +999,7 @@ export default function App() {
           });
         }
         if (restoredCount > 0) {
-          setHomeStatusBanner(`✓ Restored ${restoredCount} private Owner messages from Zara Vault`);
+          setHomeStatusBanner(`Restored ${restoredCount} private Owner messages from Aaira Vault`);
           setTimeout(() => setHomeStatusBanner(null), 3200);
         }
       })
@@ -998,6 +1012,10 @@ export default function App() {
 
   useEffect(() => {
     return audioService.subscribeSpeaking((sp) => setIsSpeaking(sp));
+  }, []);
+
+  useEffect(() => {
+    return audioService.subscribePlaybackState((st) => setPlaybackState(st));
   }, []);
 
   useEffect(() => {
@@ -1025,7 +1043,7 @@ export default function App() {
   useEffect(() => {
     return subscribeNetworkStatus((online) => {
       if (!online) {
-        setHomeStatusBanner('Offline mode — local Zara voice & tools active.');
+        setHomeStatusBanner('Offline mode — local Aaira voice & tools active.');
       }
     });
   }, []);
@@ -1158,7 +1176,7 @@ export default function App() {
     setShowChatDrawer(false);
     setShowSettings(false);
     setShowAudioCall(false);
-    setHomeStatusBanner('Zara minimized to standby — say "Hey Zara" anytime.');
+    setHomeStatusBanner('Aaira minimized to standby — say "Hey Aaira" anytime.');
     if (alwaysOnVoiceEnabled) {
       screenKeepAlive.enable();
       if (!alwaysOnRef.current?.isRunning()) {
@@ -1377,8 +1395,8 @@ export default function App() {
       }
     }
     return ownerAuth.isOwnerVerified
-      ? 'Zara ready hai — voice ya message se baat karein.'
-      : 'Assalam o Alaikum! Main aapki kya madad karoon?';
+      ? 'Aaira ready hai — voice ya message se baat karein.'
+      : 'Assalam o Alaikum! Main Aaira hoon, aaj kya madad karoon?';
   }, [messages, ownerAuth.isOwnerVerified]);
 
   const memoryDigest = useMemo(
@@ -1392,7 +1410,7 @@ export default function App() {
       isListening: isAlwaysOnRunning || isHomeMicActive,
       isSpeaking,
       micVol: homeMicVol,
-      subtitle: interimVoiceText || homeStatusBanner || 'Zara Listening 24/7',
+      subtitle: interimVoiceText || homeStatusBanner || 'Aaira Listening 24/7',
     });
   }, [isAlwaysOnRunning, isHomeMicActive, isSpeaking, homeMicVol, interimVoiceText, homeStatusBanner]);
 
@@ -2884,6 +2902,7 @@ export default function App() {
             userNickname: config.userNickname || 'Friend',
             voiceName: effectiveVoiceForAssistant,
             emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
+            elevenLabsVoiceId: config.elevenLabsVoiceId || '',
             memoryDigest: contextualMemoryDigest,
             scheduleNote,
             skipServerTts: config.autoSpeak === false,
@@ -2900,7 +2919,7 @@ export default function App() {
         {
           maxWakeRetries: 3,
           onWakingUp: () =>
-            setHomeStatusBanner('Zara server waking up — connecting automatically...'),
+            setHomeStatusBanner('Aaira server waking up — connecting automatically...'),
         }
       );
 
@@ -2992,6 +3011,7 @@ export default function App() {
               : 'calm',
           base64Audio: serverAudio,
           audioMimeType: data.audioMimeType,
+          ttsProvider: data.ttsProvider || data.orchestration?.ttsProviderUsed || null,
           userText: displayUserText,
         });
       }
@@ -3073,7 +3093,7 @@ export default function App() {
     setVoiceError(null);
     setIsThinkingHome(true);
     markStudioTaskProgress('Live Voice Command', 'working');
-    setHomeStatusBanner('Zara heard your voice — processing...');
+    setHomeStatusBanner('Aaira heard your voice — processing...');
 
     lastUserActivityAtRef.current = Date.now();
     hasUserInteractedRef.current = true;
@@ -3109,6 +3129,13 @@ export default function App() {
       const contextualVoiceDigest = !heartLockedNow
         ? buildMemoryAndScheduleDigest(activeMemList, activeThread, schedules, 'voice command')
         : '';
+      const compactVoiceMemoriesList = !heartLockedNow
+        ? activeMemList.slice(0, 80).map((m) => ({
+            title: m.title,
+            details: m.details,
+            category: m.category,
+          }))
+        : [];
 
       const activeTurnToken = ++voiceTurnTokenRef.current;
       try {
@@ -3158,7 +3185,9 @@ export default function App() {
               userNickname: config.userNickname || 'Friend',
               voiceName: effectiveVoiceForAssistant,
               emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
+              elevenLabsVoiceId: config.elevenLabsVoiceId || '',
               memoryDigest: contextualVoiceDigest,
+              memoriesList: compactVoiceMemoriesList,
               allowClientInterceptFastPath: false,
               hasPendingConfirm: Boolean(pendingConfirmAction),
               brainMode: config.brainMode || 'auto',
@@ -3173,7 +3202,7 @@ export default function App() {
           {
             maxWakeRetries: 3,
             onWakingUp: () =>
-              setHomeStatusBanner('Zara voice server waking up — connecting automatically...'),
+              setHomeStatusBanner('Aaira voice server waking up — connecting automatically...'),
           }
         );
       } finally {
@@ -3416,6 +3445,7 @@ export default function App() {
               : 'calm',
           base64Audio: heard && detectScheduleCommandFromText(heard) ? undefined : data.audio,
           audioMimeType: data.audioMimeType,
+          ttsProvider: data.ttsProvider || data.orchestration?.ttsProviderUsed || null,
           userText: heard,
         });
       } else {
@@ -3509,7 +3539,7 @@ export default function App() {
 
     listener.setWakeWordConfig(
       Boolean(securityConfig.wakeWordOnlyMode),
-      securityConfig.customWakeWord || 'hey zara'
+      securityConfig.customWakeWord || 'hey aaira'
     );
     alwaysOnRef.current = listener;
 
@@ -3544,7 +3574,7 @@ export default function App() {
   useEffect(() => {
     alwaysOnRef.current?.setWakeWordConfig(
       Boolean(securityConfig.wakeWordOnlyMode),
-      securityConfig.customWakeWord || 'hey zara'
+      securityConfig.customWakeWord || 'hey aaira'
     );
   }, [securityConfig.wakeWordOnlyMode, securityConfig.customWakeWord]);
 
@@ -3596,7 +3626,7 @@ export default function App() {
       } else {
         setVoiceError(null);
         setHomeStatusBanner(
-          '24/7 Voice Commander ON — Zara hears you on Side, Lock Screen & Background!'
+          '24/7 Voice Companion ON — Aaira hears you on Side, Lock Screen & Background!'
         );
       }
     } else {
@@ -3618,7 +3648,7 @@ export default function App() {
     const res = await floatingCirclePiP.toggleFloatingCircle();
     if (res.active) {
       setHomeStatusBanner(
-        'Zara Floating Window ON — switch to Home Screen or any app and call out to Zara!'
+        'Aaira Floating Window ON — switch to Home Screen or any app and call out to Aaira!'
       );
     } else if (!res.ok && res.message) {
       setHomeStatusBanner(res.message);
@@ -3950,9 +3980,9 @@ export default function App() {
     screenKeepAlive.enable();
     await requestAllPermissionsMaster().catch(() => {});
     await alwaysOnRef.current?.start().catch(() => {});
-    setHomeStatusBanner('All Zara Functions ON ✓ (Voice, Alerts & Controls Ready)');
+    setHomeStatusBanner('All Aaira Functions ON (Voice, Alerts & Controls Ready)');
     audioService.speakText(
-      'Ji bilkul! Maine Zara ke saare voice aur phone controls active kar diye hain!',
+      'Ji bilkul! Maine Aaira ke saare voice aur companion controls active kar diye hain!',
       {
         language,
         rate: config.voiceSpeed,
@@ -4107,6 +4137,58 @@ export default function App() {
     (wavBase64: string, mimeType?: string) => sendWavRef.current(wavBase64, mimeType),
     []
   );
+  const toggleDirectMicRef = useRef(handleToggleDirectMic);
+  useEffect(() => {
+    toggleDirectMicRef.current = handleToggleDirectMic;
+  });
+  const handleToggleDirectMicStable = useCallback(() => {
+    toggleDirectMicRef.current();
+  }, []);
+
+  const latestReplyRef = useRef(latestZaraMessage);
+  latestReplyRef.current = latestZaraMessage;
+
+  const handleAudioPlaybackControlStable = useCallback(
+    async (action: 'play_resume' | 'pause' | 'stop') => {
+      audioService.unlock();
+      audioService.ensureSpeakerAudioRoute();
+      if (action === 'pause') {
+        audioService.pauseAudio();
+        setHomeStatusBanner('Aaira voice paused.');
+      } else if (action === 'stop') {
+        audioService.stopAudio(true);
+        setHomeStatusBanner('Aaira voice stopped.');
+      } else {
+        const resumed = await audioService.playOrResumeAudio();
+        if (!resumed && latestReplyRef.current) {
+          await audioService.speakText(latestReplyRef.current, {
+            language,
+            pitch: config.voicePitch,
+            rate: config.voiceSpeed,
+            voiceName: normalizeToFemaleVoiceName(config.voiceName),
+            emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
+            loveMode: ownerAuthRef.current.isOwnerVerified ? config.loveMode : false,
+            romanceIntensity: ownerAuthRef.current.isOwnerVerified ? config.romanceIntensity : 'calm',
+            emotionMode: ownerAuthRef.current.isOwnerVerified
+              ? config.emotionMode || 'apnapan'
+              : 'calm',
+          });
+        }
+        setHomeStatusBanner(null);
+      }
+    },
+    [
+      language,
+      config.voicePitch,
+      config.voiceSpeed,
+      config.voiceName,
+      config.emotionalVoiceEnabled,
+      config.loveMode,
+      config.romanceIntensity,
+      config.emotionMode,
+    ]
+  );
+
   const handleOpenAudioCallStable = useCallback(() => {
     audioService.unlock();
     audioService.ensureSpeakerAudioRoute();
@@ -4238,7 +4320,7 @@ export default function App() {
             <ShieldCheck className="w-7 h-7" />
           </div>
           <div>
-            <h1 className="text-xl font-black text-white">Zara Mobile Security</h1>
+            <h1 className="text-xl font-black text-white">Aaira AI Security</h1>
             <p className="text-xs text-slate-300 mt-1">
               Enter 4-digit PIN
             </p>
@@ -4291,7 +4373,9 @@ export default function App() {
 
       <ZaraSciFi3DHudDashboard
         isSpeaking={isSpeaking}
+        playbackState={playbackState}
         isListening={(alwaysOnVoiceEnabled && isAlwaysOnRunning) || isHomeMicActive}
+        isMicRecording={isHomeMicActive}
         isThinking={isThinkingHome}
         micVolume={homeMicVol}
         interimTranscript={interimVoiceText}
@@ -4303,6 +4387,8 @@ export default function App() {
         onUpdateConfig={handleUpdateConfigInline}
         onSendMessage={handleSendMessageStable}
         onSendAudioWav={handleSendAudioWavStable}
+        onToggleMic={handleToggleDirectMicStable}
+        onAudioPlaybackControl={handleAudioPlaybackControlStable}
         onEnableAllFunctions={handleEnableAllZaraFunctions}
         allFunctionsActive={Boolean(
           alwaysOnVoiceEnabled &&
@@ -4474,7 +4560,7 @@ export default function App() {
                   <AlarmClock className="w-5 h-5 text-amber-300 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-amber-200 tabular-nums">
-                      Zara Time Alert · {format24To12Hour(ringingSchedule.time24)}
+                      Aaira Time Alert · {format24To12Hour(ringingSchedule.time24)}
                     </div>
                     <div className="text-sm font-bold text-white truncate mt-0.5">
                       {ringingSchedule.label}
@@ -4645,7 +4731,7 @@ export default function App() {
         fallback={
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm pointer-events-none">
             <div className="px-4 py-2 rounded-2xl bg-slate-950/90 border border-pink-500/40 text-xs font-bold text-pink-200">
-              Loading Zara Panel...
+              Loading Aaira AI Panel...
             </div>
           </div>
         }

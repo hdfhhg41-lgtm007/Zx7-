@@ -217,31 +217,37 @@ export function detectZaraInternalUiCommand(text: string): ZaraInternalUiAction 
 
   // 1. Chat Drawer
   if (
-    /\b(chat\s*(box|panel|screen|history|window)?|zara\s*chat|apni\s*chat)\b/i.test(lower) ||
-    /(چیٹ\s*(باکس|پینل|ہسٹری)?|زارا\s*چیٹ|चैट\s*(बॉक्स|पैनल|हिस्ट्री)?|ज़ारा\s*चैट)/i.test(lower)
+    /\b(chat\s*(box|panel|screen|history|window)?|(?:aaira|zara)\s*chat|apni\s*chat)\b/i.test(lower) ||
+    /(چیٹ\s*(باکس|پینل|ہسٹری)?|آئرہ\s*چیٹ|زارا\s*چیٹ|चैट\s*(बॉक्स|पैनल|हिस्ट्री)?|आयरा\s*चैट|ज़ारा\s*चैट)/i.test(
+      lower
+    )
   ) {
     return {
       kind: 'open_chat',
-      label: 'Zara Chat Drawer',
-      spokenUrduHindi: 'जी! मैंने ज़ारा का चैट पैनल खोल दिया है!',
+      label: 'Aaira Chat Drawer',
+      spokenUrduHindi: 'जी! मैंने आयरा का चैट पैनल खोल दिया है!',
     };
   }
 
-  // 4. Specific Zara Settings Tabs
+  // 4. Specific Aaira Settings Tabs
   if (
-    /\b(romance\s*setting|love\s*setting|gf\s*setting|girlfriend\s*setting)\b/i.test(lower) ||
-    /(رومانس\s*سیٹنگ|پیار\s*کی\s*سیٹنگ|रोमांस\s*सेटिंग|प्यार\s*की\s*सेटिंग)/i.test(lower)
+    /\b(romance\s*setting|love\s*setting|gf\s*setting|companion\s*setting|emotion\s*setting)\b/i.test(
+      lower
+    ) ||
+    /(رومانس\s*سیٹنگ|پیار\s*کی\s*سیٹنگ|रोमांस\s*सेटिंग|प्यार\s*की\s*सेटिंग|इमोशन\s*सेटिंग)/i.test(
+      lower
+    )
   ) {
     return {
       kind: 'open_settings_tab',
       tabId: 'romance',
-      label: 'Zara Settings → Romance Mode',
-      spokenUrduHindi: 'जी! मैंने ज़ारा की रोमांस और मूड सेटिंग्स खुद-ब-खुद खोल दी हैं!',
+      label: 'Aaira Settings → Mood & Personality',
+      spokenUrduHindi: 'जी! मैंने आयरा की इमोशन और पर्सनैलिटी सेटिंग्स खोल दी हैं!',
     };
   }
 
   if (
-    /\b(zara\s*security|owner\s*login|owner\s*verify|face\s*lock\s*setting|pin\s*setting)\b/i.test(
+    /\b((?:aaira|zara)\s*security|owner\s*login|owner\s*verify|face\s*lock\s*setting|pin\s*setting)\b/i.test(
       lower
     ) ||
     /(اونر\s*لاگ\s*ان|اونر\s*ویریفائی|فیس\s*لاک|ओनर\s*लॉगिन|ओनर\s*वेरिफाई|फेस\s*लॉक)/i.test(lower)
@@ -249,37 +255,37 @@ export function detectZaraInternalUiCommand(text: string): ZaraInternalUiAction 
     return {
       kind: 'open_settings_tab',
       tabId: 'security',
-      label: 'Zara Settings → Security & Owner Verify',
-      spokenUrduHindi: 'जी! मैंने ज़ारा की सिक्योरिटी और ओनर वेरिफिकेशन सेटिंग खोल दी है!',
+      label: 'Aaira Settings → Security & Owner Verify',
+      spokenUrduHindi: 'जी! मैंने आयरा की सिक्योरिटी और ओनर वेरिफिकेशन सेटिंग खोल दी है!',
     };
   }
 
   if (
-    /\b(alarm\s*setting|schedule\s*setting|zara\s*alarm)\b/i.test(lower) ||
+    /\b(alarm\s*setting|schedule\s*setting|(?:aaira|zara)\s*alarm)\b/i.test(lower) ||
     /(الارم\s*سیٹنگ|شیڈول\s*سیٹنگ|अलार्म\s*सेटिंग|शेड्यूल\s*सेटिंग)/i.test(lower)
   ) {
     return {
       kind: 'open_settings_tab',
       tabId: 'schedule',
-      label: 'Zara Settings → Alarms & Schedule',
-      spokenUrduHindi: 'जी! मैंने ज़ारा की अलार्म और डेली शेड्यूल सेटिंग खोल दी है!',
+      label: 'Aaira Settings → Alarms & Schedule',
+      spokenUrduHindi: 'जी! मैंने आयरा की अलार्म और डेली शेड्यूल सेटिंग खोल दी है!',
     };
   }
 
   if (
-    /\b(memory\s*setting|memories|yaadein|zara\s*memory)\b/i.test(lower) ||
+    /\b(memory\s*setting|memories|yaadein|(?:aaira|zara)\s*memory)\b/i.test(lower) ||
     /(یادیں|میموری\s*سیٹنگ|यादें|मेमोरी\s*सेटिंग)/i.test(lower)
   ) {
     return {
       kind: 'open_settings_tab',
       tabId: 'memory',
-      label: 'Zara Settings → 100+ Days Memories',
-      spokenUrduHindi: 'जी! मैंने ज़ारा की 100+ दिन की प्राइवेट मेमोरी सेटिंग खोल दी है!',
+      label: 'Aaira Settings → Permanent Memory Vault',
+      spokenUrduHindi: 'जी! मैंने आयरा की परमानेंट मेमोरी सेटिंग खोल दी है!',
     };
   }
 
   if (
-    /\b(profile\s*setting|voice\s*setting|avatar\s*setting|language\s*setting|zara\s*profile)\b/i.test(
+    /\b(profile\s*setting|voice\s*setting|avatar\s*setting|language\s*setting|(?:aaira|zara)\s*profile)\b/i.test(
       lower
     ) ||
     /(پروفائل\s*سیٹنگ|آواز\s*کی\s*سیٹنگ|زبان\s*کی\s*سیٹنگ|प्रोफाइल\s*सेटिंग|आवाज़\s*सेटिंग|भाषा\s*सेटिंग)/i.test(
@@ -289,20 +295,20 @@ export function detectZaraInternalUiCommand(text: string): ZaraInternalUiAction 
     return {
       kind: 'open_settings_tab',
       tabId: 'profile',
-      label: 'Zara Settings → Profile & Voice',
-      spokenUrduHindi: 'जी! मैंने ज़ारा की प्रोफाइल, भाषा और वॉइस सेटिंग खोल दी है!',
+      label: 'Aaira Settings → Profile & Voice',
+      spokenUrduHindi: 'जी! मैंने आयरा की प्रोफाइल, भाषा और वॉइस सेटिंग खोल दी है!',
     };
   }
 
   if (
-    /\b(diagnostic\s*setting|health\s*setting|zara\s*checkup)\b/i.test(lower) ||
+    /\b(diagnostic\s*setting|health\s*setting|(?:aaira|zara)\s*checkup)\b/i.test(lower) ||
     /(ڈائگنوسٹک|ہیلتھ\s*چیک|डायग्नोस्टिक|हेल्थ\s*चेक)/i.test(lower)
   ) {
     return {
       kind: 'open_settings_tab',
       tabId: 'diagnostics',
-      label: 'Zara Settings → System Diagnostics',
-      spokenUrduHindi: 'जी! मैंने ज़ारा और मोबाइल का फुल सिस्टम चेकअप पैनल खोल दिया है!',
+      label: 'Aaira Settings → System Diagnostics',
+      spokenUrduHindi: 'जी! मैंने आयरा और मोबाइल का सिस्टम चेकअप पैनल खोल दिया है!',
     };
   }
 
@@ -315,42 +321,41 @@ export function detectZaraInternalUiCommand(text: string): ZaraInternalUiAction 
     return {
       kind: 'open_mobile_hub',
       label: 'Mobile Apps & System Settings Hub',
-      spokenUrduHindi: 'जी! मैंने पूरे मोबाइल कंट्रोल और ऐप्स सेटिंग्स का हब खुद-ब-खुद खोल दिया है!',
+      spokenUrduHindi: 'जी! मैंने मोबाइल कंट्रोल और ऐप्स सेटिंग्स का हब खोल दिया है!',
     };
   }
 
-  // 5. General "Zara ki setting kholo" / "Apni setting kholo" / "App ki setting kholo"
+  // 5. General "Aaira ki setting kholo" / "Apni setting kholo" / "App ki setting kholo"
   if (
-    /\b(zara\s*(app\s*)?(ki\s*)?setting(s)?|apni\s*setting(s)?|all\s*controls\s*setting)\b/i.test(
+    /\b((?:aaira|zara)\s*(app\s*)?(ki\s*)?setting(s)?|apni\s*setting(s)?|all\s*controls\s*setting)\b/i.test(
       lower
     ) ||
-    /(زارا\s*(ایپ\s*)?(کی\s*)?سیٹنگ|اپنی\s*سیٹنگ|ज़ारा\s*(ऐप\s*)?(की\s*)?सेटिंग|अपनी\s*सेटिंग)/i.test(
+    /(آئرہ\s*(ایپ\s*)?(کی\s*)?سیٹنگ|زارا\s*(ایپ\s*)?(کی\s*)?سیٹنگ|اپنی\s*سیٹنگ|आयरा\s*(ऐप\s*)?(की\s*)?सेटिंग|ज़ारा\s*(ऐप\s*)?(की\s*)?सेटिंग|अपनी\s*सेटिंग)/i.test(
       lower
     )
   ) {
     return {
       kind: 'open_settings_tab',
       tabId: 'controls',
-      label: 'Zara Settings → All Controls',
+      label: 'Aaira Settings → All Controls',
       spokenUrduHindi:
-        'जी! मैंने ज़ारा ऐप की मुख्य सेटिंग्स (All Controls) खुद-ब-खुद खोल दी हैं — यहाँ सारे कंट्रोल, ऐप्स, सिक्योरिटी, अलार्म और अपडेट्स मौजूद हैं!',
+        'जी! मैंने आयरा ऐप की मुख्य सेटिंग्स (All Controls) खोल दी हैं — यहाँ सारे वॉइस, इमोशन, मेमोरी और मोबाइल कंट्रोल्स मौजूद हैं!',
     };
   }
 
   return null;
 }
 
-// ======================== ZARA SELF-KNOWLEDGE, UPDATES & PUBLIC LAUNCH ADVISOR ========================
+// ======================== AAIRA SELF-KNOWLEDGE ========================
 
 export const ZARA_SELF_KNOWLEDGE_PROMPT_BLOCK = `
-=== ZARA PERSONAL AI ASSISTANT ARCHITECTURE ===
-You are Zara, a focused single Personal AI Assistant for Android & web.
+=== AAIRA AI COMPANION ARCHITECTURE ===
+You are Aaira, a realistic, emotionally expressive female AI companion for Android & web.
 Core capabilities:
-1. Natural Audio Call & Voice Conversation: One clean Audio Call system with speaker voice output and "Hey Zara" background wake-word service (foreground notification with Turn OFF button).
-2. Full Phone & Social Media Control: Open installed Android apps (WhatsApp, YouTube, Instagram, Facebook, TikTok, Telegram, Snapchat, X/Twitter, Spotify, Chrome, Maps, Settings) and Android system settings (Wi-Fi, Bluetooth, Hotspot, Display, Sound, Battery, Accessibility, Permissions), plus Flashlight.
-3. YouTube Song Search & Play: Search and open any requested song directly on YouTube or YouTube Music and control playback/volume.
-4. WhatsApp & Phone Calls with Confirmation: Identify contact, prepare message preview, ask for user confirmation first, and send only after confirmation.
-5. Alarms, Reminders & Memories: Keep alarms/schedules and saved memories organized safely.
+1. Expressive Human-Like Voice & Background Service: Natural female voice (Hindi, Pakistani Urdu, English, and mixed Hinglish / Urdu-English) with emotional delivery, adjustable speaking speed, one main Audio Call experience, 1-tap mic start/stop, and "Hey Aaira" background wake-word service (foreground notification with Play/Pause/Resume/Stop controls).
+2. Emotional Intelligence & Permanent Memory: Auto-detects happy, sad, angry, stressed, lonely, excited, and frustrated states; remembers personal preferences, events, and previous discussions in Firebase Cloud Firestore & local vault.
+3. Phone & Social Assistance: Open installed Android apps (WhatsApp, YouTube, Instagram, Facebook, TikTok, Telegram, Snapchat, X/Twitter, Spotify, Chrome, Maps, Settings), control Flashlight, search/play songs on YouTube, and prepare WhatsApp messages/calls only with explicit user confirmation.
+4. Alarms & Reminders: Manage alarms and daily routines naturally.
 `;
 
 export function detectZaraSelfUpdateOrSettingsQuestion(
@@ -360,7 +365,7 @@ export function detectZaraSelfUpdateOrSettingsQuestion(
   const lower = text.toLowerCase().trim();
 
   const mentionsUpdateOrFeature =
-    /\b(kaun\s*sa\s*update|konsa\s*update|kya\s*update|new\s*update|latest\s*update|zara\s*(ki|mein)\s*setting\s*batao|apni\s*setting\s*batao)\b/i.test(
+    /\b(kaun\s*sa\s*update|konsa\s*update|kya\s*update|new\s*update|latest\s*update|(?:aaira|zara)\s*(ki|mein)\s*setting\s*batao|apni\s*setting\s*batao)\b/i.test(
       lower
     ) ||
     /(کون\s*سا\s*اپڈیٹ|کیا\s*اپڈیٹ|اپنی\s*سیٹنگ\s*بتاؤ|कौन\s*सा\s*अपडेट|क्या\s*अपडेट|अपनी\s*सेटिंग\s*बताओ)/i.test(
@@ -370,14 +375,14 @@ export function detectZaraSelfUpdateOrSettingsQuestion(
   if (!mentionsUpdateOrFeature) return null;
 
   return {
-    topic: 'zara_personal_assistant_guide',
+    topic: 'aaira_companion_guide',
     replyText:
-      `Main Zara hoon — aapki Personal AI Assistant:\n` +
-      `• Ek saaf Audio Call button (sunne aur buland aawaz mein bolne ke liye)\n` +
-      `• "Hey Zara" background wake-word service (notification aur Turn OFF control ke saath)\n` +
-      `• YouTube par koi bhi song search aur play karna\n` +
-      `• WhatsApp message contact check aur aapki confirmation ke baad send karna\n` +
-      `• Instagram, Facebook, TikTok, Telegram, YouTube aur phone settings control karna.`,
+      `Main Aaira hoon — aapki personal AI companion:\n` +
+      `• Natural female emotional voice (Hindi, Urdu, English aur mixed Hinglish/Urdu-English)\n` +
+      `• Ek main Audio Call button, 1-tap Mic start/stop aur background Play/Pause/Resume/Stop controls\n` +
+      `• "Hey Aaira" wake-word & proactive check-ins jab aap permission dein\n` +
+      `• Permanent memory vault (aapki baatein, pasand-na-pasand aur important events yaad rakhna)\n` +
+      `• YouTube song play aur WhatsApp message aapki confirmation ke baad send karna.`,
   };
 }
 
@@ -461,12 +466,12 @@ export async function runOfflineZaraBrain(
     if (asksRomance) {
       return {
         replyText:
-          'Main aapki Personal AI Assistant hoon — phone apps, YouTube songs, WhatsApp messages aur daily kaam mein madad kar sakti hoon.',
+          'Main Aaira hoon — abhi internet offline hai, lekin main phone apps, YouTube songs, alarms aur friendly baatcheet mein madad kar sakti hoon.',
       };
     }
   }
 
   return {
-    replyText: `Ji ${nick}! Abhi internet offline hai, lekin main phone apps, YouTube, alarms aur local commands handle kar sakti hoon.`,
+    replyText: `Ji ${nick}! Abhi internet offline hai, lekin main yahin hoon — phone apps, YouTube, alarms aur local commands handle kar sakti hoon.`,
   };
 }

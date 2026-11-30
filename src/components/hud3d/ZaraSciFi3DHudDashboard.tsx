@@ -15,8 +15,10 @@ import {
   Menu,
   MessageCircle,
   MessageSquare,
+  Mic,
   MonitorUp,
   Paperclip,
+  Pause,
   Phone,
   Play,
   Radar,
@@ -25,6 +27,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Square,
   Sun,
   Thermometer,
   Video,
@@ -32,7 +35,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { audioService } from '../../services/audioService';
+import { AssistantPlaybackState, audioService } from '../../services/audioService';
 import { launchYouTubeSong } from '../../services/visionAndControlService';
 import {
   DEFAULT_ZARA_HOME_PORTRAIT_ID,
@@ -93,6 +96,10 @@ interface ZaraSciFi3DHudDashboardProps {
   onScanSurroundings?: () => void;
   onOpenWhatsAppQuick?: () => void;
   onOpenMobileControl?: () => void;
+  playbackState?: AssistantPlaybackState;
+  isMicRecording?: boolean;
+  onToggleMic?: () => void;
+  onAudioPlaybackControl?: (action: 'play_resume' | 'pause' | 'stop') => void;
 }
 
 interface WeatherSummary {
@@ -116,7 +123,7 @@ const EMOTION_CARDS: Record<ZaraEmotionMode, { title: string; emoji: string }> =
 };
 
 const QUICK_STARTERS = [
-  { label: 'السلام علیکم زارا، آج کا موسم کیسا ہے؟', caption: 'Urdu' },
+  { label: 'السلام علیکم آئرہ، آج کا موسم کیسا ہے؟', caption: 'Urdu' },
   { label: 'YouTube pe koi accha sa Urdu ya Punjabi song play karo', caption: 'Music' },
   { label: 'WhatsApp open karke message bhejne mein madad karo', caption: 'WhatsApp' },
 ];
@@ -174,6 +181,10 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
   onScanSurroundings,
   onOpenWhatsAppQuick,
   onOpenMobileControl,
+  playbackState = 'stopped',
+  isMicRecording = false,
+  onToggleMic,
+  onAudioPlaybackControl,
 }) => {
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -377,7 +388,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
     if (onOpenWhatsAppQuick) {
       onOpenWhatsAppQuick();
     } else {
-      onSendMessage('Zara WhatsApp message bhejne ke liye open karo');
+      onSendMessage('Aaira WhatsApp message bhejne ke liye open karo');
     }
   };
 
@@ -443,8 +454,8 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                 setShowMoreDrawer(true);
               }}
               className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md border border-purple-200/30 flex items-center justify-center text-white cursor-pointer transition-transform active:scale-95 shrink-0"
-              aria-label="Open Zara Features Menu"
-              title="All Zara Features & Tools"
+              aria-label="Open Aaira Features Menu"
+              title="All Aaira Features & Tools"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -477,7 +488,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                   onOpenSettings();
                 }}
                 className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md border border-purple-200/30 flex items-center justify-center text-white cursor-pointer transition-transform active:scale-95 shrink-0"
-                aria-label="Open Zara Settings"
+                aria-label="Open Aaira Settings"
                 title="Settings & Controls"
               >
                 <Settings className="w-5 h-5" />
@@ -536,13 +547,13 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
               />
             </div>
 
-            {/* Right-Lower Floating Speech Bubble ("Hello Sir, 💗 How can I help you today?") */}
+            {/* Right-Lower Floating Speech Bubble */}
             <button
               type="button"
               onClick={() => {
                 audioService.unlock();
                 audioService.speakText(
-                  latestReplyMessage?.text || 'Hello Sir, how can I help you today?',
+                  latestReplyMessage?.text || 'Hello, I am Aaira. How can I help you today?',
                   {
                     language,
                     voiceName: normalizeToFemaleVoiceName(config.voiceName),
@@ -552,12 +563,11 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                   }
                 );
               }}
-              aria-label="Replay Zara greeting bubble"
+              aria-label="Replay Aaira greeting bubble"
               className="absolute right-0 sm:right-1 bottom-7 z-20 max-w-[186px] sm:max-w-[200px] rounded-2xl bg-[#1a093c]/92 hover:bg-[#230c4f] backdrop-blur-md border border-purple-300/40 shadow-[0_10px_28px_rgba(0,0,0,0.55),0_0_20px_rgba(168,85,247,0.28)] px-3 py-2 text-left cursor-pointer transition-transform active:scale-95"
             >
               <div className="flex items-center gap-1 text-[13px] font-bold text-white leading-tight">
-                <span>Hello Sir,</span>
-                <span aria-hidden="true" className="text-pink-400">💗</span>
+                <span>Hello, I&apos;m Aaira</span>
               </div>
               <p className="text-[11px] font-medium text-purple-100/95 leading-snug mt-0.5 line-clamp-2">
                 {speechBubbleText}
@@ -612,9 +622,9 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
             <button
               type="button"
               onClick={() => setShowMobileTypeBox((prev) => !prev)}
-              className="lg:hidden absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-purple-200/25 flex items-center justify-center text-purple-100 cursor-pointer"
+              className="lg:hidden absolute top-2.5 right-2.5 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 border border-purple-200/25 flex items-center justify-center text-purple-100 cursor-pointer"
               aria-label="Toggle text message input"
-              title="Type message to Zara"
+              title="Type message to Aaira"
             >
               <Keyboard className="w-4 h-4" />
             </button>
@@ -630,7 +640,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                       key={`l-${idx}`}
                       style={{ height: `${hPx}px` }}
                       className={`w-[3px] rounded-full transition-all duration-100 ${
-                        isAudioCallOpen || isListening
+                        isAudioCallOpen || isListening || isMicRecording
                           ? 'bg-gradient-to-t from-emerald-400 to-cyan-200'
                           : isSpeaking
                           ? 'bg-gradient-to-t from-fuchsia-400 to-white'
@@ -645,7 +655,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
               <button
                 type="button"
                 onClick={handleSingleAudioCallAction}
-                aria-label={isAudioCallOpen ? 'Open Active Audio Call' : 'Audio Call Zara'}
+                aria-label={isAudioCallOpen ? 'Open Active Audio Call' : 'Audio Call Aaira'}
                 className={`relative w-[78px] h-[78px] sm:w-[84px] sm:h-[84px] rounded-full flex items-center justify-center cursor-pointer transition-all active:scale-95 shrink-0 ${
                   isAudioCallOpen
                     ? 'bg-gradient-to-b from-emerald-400 via-teal-600 to-emerald-900 ring-4 ring-emerald-300/70 shadow-[0_0_34px_rgba(16,185,129,0.85)]'
@@ -668,7 +678,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                       key={`r-${idx}`}
                       style={{ height: `${hPx}px` }}
                       className={`w-[3px] rounded-full transition-all duration-100 ${
-                        isAudioCallOpen || isListening
+                        isAudioCallOpen || isListening || isMicRecording
                           ? 'bg-gradient-to-t from-emerald-400 to-cyan-200'
                           : isSpeaking
                           ? 'bg-gradient-to-t from-fuchsia-400 to-white'
@@ -686,11 +696,15 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                 <span className="text-[17px] font-bold text-white tracking-tight">
                   {isAudioCallOpen
                     ? 'Audio Call Active'
+                    : isMicRecording
+                    ? 'Listening · Tap Stop'
                     : isThinking
                     ? 'Thinking...'
+                    : playbackState === 'paused'
+                    ? 'Aaira Paused'
                     : isSpeaking
-                    ? 'Zara Speaking'
-                    : 'Audio Call Zara'}
+                    ? 'Aaira Speaking'
+                    : 'Audio Call Aaira'}
                 </span>
               </div>
               <p className="text-xs font-medium text-purple-200/85 truncate max-w-[290px]">
@@ -698,9 +712,79 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                   ? interimTranscript
                   : isAudioCallOpen
                   ? 'Tap to open call controls or End Call'
-                  : '1-Tap Voice Conversation & Speaker Reply'}
+                  : '1-Tap Voice Call & Background Playback'}
               </p>
             </div>
+
+            {/* 1-Tap Mic + Background Audio Playback Strip (Play/Resume · Pause · Stop) */}
+            {(onToggleMic || onAudioPlaybackControl) && (
+              <div className="mt-2.5 w-full flex items-center justify-center gap-1.5 flex-wrap">
+                {onToggleMic && (
+                  <button
+                    type="button"
+                    onClick={onToggleMic}
+                    aria-label={isMicRecording ? 'Stop Mic Recording' : 'Tap to Speak to Aaira'}
+                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      isMicRecording
+                        ? 'bg-emerald-600 border-emerald-300 text-white'
+                        : 'bg-white/10 hover:bg-white/20 border-purple-200/30 text-purple-50'
+                    }`}
+                  >
+                    {isMicRecording ? (
+                      <>
+                        <Square className="w-3.5 h-3.5 fill-white shrink-0" />
+                        <span>Stop Mic</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="w-3.5 h-3.5 text-fuchsia-300 shrink-0" />
+                        <span>1-Tap Mic</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {onAudioPlaybackControl && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onAudioPlaybackControl('play_resume')}
+                      aria-label={playbackState === 'paused' ? 'Resume Aaira Voice' : 'Play Aaira Reply'}
+                      className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                        playbackState === 'playing'
+                          ? 'bg-fuchsia-600 border-fuchsia-300 text-white'
+                          : 'bg-white/10 hover:bg-white/20 border-purple-200/30 text-purple-50'
+                      }`}
+                    >
+                      <Play className="w-3.5 h-3.5 shrink-0" />
+                      <span>{playbackState === 'paused' ? 'Resume' : 'Play'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onAudioPlaybackControl('pause')}
+                      disabled={playbackState !== 'playing'}
+                      aria-label="Pause Aaira Voice"
+                      className="min-h-[44px] px-2.5 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-40 border border-purple-200/30 text-purple-50 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Pause className="w-3.5 h-3.5 shrink-0" />
+                      <span>Pause</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onAudioPlaybackControl('stop')}
+                      disabled={playbackState === 'stopped'}
+                      aria-label="Stop Aaira Voice"
+                      className="min-h-[44px] px-2.5 rounded-xl bg-white/10 hover:bg-rose-600/80 disabled:opacity-40 border border-purple-200/30 text-purple-50 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Square className="w-3 h-3 shrink-0" />
+                      <span>Stop</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Expandable Text Input Bar on Mobile */}
             {showMobileTypeBox && (
@@ -711,7 +795,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="w-9 h-9 rounded-full hover:bg-white/10 text-purple-200 flex items-center justify-center shrink-0 cursor-pointer"
+                  className="w-11 h-11 rounded-full hover:bg-white/10 text-purple-200 flex items-center justify-center shrink-0 cursor-pointer"
                   aria-label="Attach image"
                 >
                   <Paperclip className="w-4 h-4" />
@@ -720,13 +804,13 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                   type="text"
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
-                  placeholder="Ask Zara anything..."
+                  placeholder="Ask Aaira anything..."
                   className="flex-1 min-w-0 bg-transparent text-xs text-white placeholder:text-purple-300/60 focus:outline-none px-1"
                 />
                 <button
                   type="submit"
                   disabled={!inputText.trim() || isSending}
-                  className="w-9 h-9 rounded-full bg-gradient-to-b from-fuchsia-500 to-purple-700 disabled:opacity-40 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  className="w-11 h-11 rounded-full bg-gradient-to-b from-fuchsia-500 to-purple-700 disabled:opacity-40 text-white flex items-center justify-center shrink-0 cursor-pointer"
                   aria-label="Send message"
                 >
                   <Send className="w-4 h-4" />
@@ -915,7 +999,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                 onOpenCharacter ? onOpenCharacter() : onOpenSettings();
               }}
               className="min-h-[68px] p-2.5 rounded-2xl bg-[#190939]/78 hover:bg-[#240e50]/85 backdrop-blur-md border border-purple-300/25 flex flex-col justify-between text-left cursor-pointer transition-transform active:scale-[0.98]"
-              title="Tap to change Zara Mood & Personality"
+              title="Tap to change Aaira Mood & Personality"
             >
               <div className="flex items-center gap-1 text-[11px] font-bold text-purple-100">
                 <Heart className="w-3.5 h-3.5 text-pink-400 fill-pink-400 shrink-0" />
@@ -1010,9 +1094,8 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
           {/* Desktop Conversation Header */}
           <div className="px-5 py-3.5 border-b border-purple-300/20 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.85)] shrink-0" />
               <span className="text-sm font-extrabold text-white truncate">
-                Zara Personal Assistant &amp; Command Center
+                Aaira AI Companion &amp; Command Center
               </span>
               <span className="text-xs font-semibold text-purple-300 tabular-nums">
                 · {messages.length}
@@ -1066,7 +1149,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
             {messages.length === 0 && (
               <div className="py-8 text-center space-y-3">
                 <p className="text-sm text-purple-200/90">
-                  Start speaking with Zara or pick a quick prompt below:
+                  Start speaking with Aaira or pick a quick prompt below:
                 </p>
                 <div className="flex flex-wrap justify-center gap-2">
                   {QUICK_STARTERS.map((q) => (
@@ -1129,7 +1212,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                   </div>
 
                   <div className="flex items-center gap-2 mt-1 px-1 text-[11px] text-purple-300/80">
-                    <span>{isUser ? 'You' : m.assistantLabel || 'Zara'}</span>
+                    <span>{isUser ? 'You' : m.assistantLabel || 'Aaira'}</span>
                     <span>·</span>
                     <span className="tabular-nums">{m.timestamp}</span>
                     {!isUser && (
@@ -1162,7 +1245,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
             {isThinking && (
               <div className="flex items-start">
                 <div className="px-4 py-2.5 rounded-2xl rounded-bl-sm bg-[#220e4f]/85 border border-purple-300/25 text-xs font-medium text-purple-200">
-                  Zara is thinking...
+                  Aaira is thinking...
                 </div>
               </div>
             )}
@@ -1180,7 +1263,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
               onClick={() => fileInputRef.current?.click()}
               className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-purple-100 flex items-center justify-center shrink-0 cursor-pointer"
               aria-label="Send Image"
-              title="Send Image to Zara"
+              title="Send Image to Aaira"
             >
               <Paperclip className="w-4 h-4" />
             </button>
@@ -1189,7 +1272,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="Ask Zara anything in Urdu, Roman Urdu, Hindi, Punjabi, or English..."
+              placeholder="Ask Aaira anything in Urdu, Hinglish, Hindi, or English..."
               className="flex-1 min-w-0 h-10 px-4 rounded-full bg-[#0c0321] border border-purple-300/25 text-sm text-white placeholder:text-purple-300/50 focus:outline-none focus:border-fuchsia-400"
             />
 
@@ -1222,7 +1305,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                   <Sparkles className="w-5 h-5" />
                 </span>
                 <div>
-                  <h2 className="text-base font-extrabold text-white">Zara All Tools &amp; Hub</h2>
+                  <h2 className="text-base font-extrabold text-white">Aaira All Tools &amp; Hub</h2>
                   <p className="text-[11px] text-purple-200/80">
                     ZX Companion, Studios, Device &amp; AI Controls
                   </p>
@@ -1231,7 +1314,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
               <button
                 type="button"
                 onClick={() => setShowMoreDrawer(false)}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
                 aria-label="Close menu"
               >
                 <X className="w-4 h-4" />
@@ -1256,7 +1339,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                   />
                   <div>
                     <div className="text-xs font-extrabold text-white">
-                      {allFunctionsActive ? 'All Zara Systems ON ✓' : 'Activate All Zara Systems'}
+                      {allFunctionsActive ? 'All Aaira Systems ON ✓' : 'Activate All Aaira Systems'}
                     </div>
                     <div className="text-[10.5px] text-purple-100/80">
                       Always-On Voice, Auto-Speak, Self-Heal &amp; Mobile Controls
@@ -1282,7 +1365,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                           audioService.playChime('tap');
                           onSelectLanguage(lc.id);
                         }}
-                        className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-bold border cursor-pointer ${
+                        className={`min-h-[38px] px-3 py-1 rounded-xl text-xs font-bold border cursor-pointer ${
                           language === lc.id
                             ? 'bg-fuchsia-600 border-fuchsia-300 text-white'
                             : 'bg-white/5 border-purple-300/25 text-purple-100 hover:bg-white/10'
@@ -1298,7 +1381,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
               {/* Portrait Look Switcher */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] font-bold text-purple-200">
-                  <span>Zara Portrait Look ({activePortrait.name})</span>
+                  <span>Aaira Portrait Look ({activePortrait.name})</span>
                 </div>
                 <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                   {getAllZaraPortraits().slice(0, 8).map((p) => {
@@ -1355,7 +1438,7 @@ export const ZaraSciFi3DHudDashboard: React.FC<ZaraSciFi3DHudDashboardProps> = R
                   <MonitorUp className="w-5 h-5 text-cyan-300 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-white truncate">Screen Share</div>
-                    <div className="text-[10px] text-purple-200/75 truncate">Zara Reads Screen</div>
+                    <div className="text-[10px] text-purple-200/75 truncate">Aaira Reads Screen</div>
                   </div>
                 </button>
 

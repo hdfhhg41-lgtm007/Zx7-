@@ -3,11 +3,12 @@ import React from 'react';
 export const ZaraCrownWordmark: React.FC<{
   subtitle: string;
   compact?: boolean;
-}> = ({ subtitle, compact = false }) => {
+  brandName?: string;
+}> = ({ subtitle, compact = false, brandName = 'Aaira' }) => {
   return (
     <div className="flex flex-col items-center justify-center select-none pointer-events-none">
       <div className="relative inline-flex flex-col items-center">
-        {/* Golden Crown Perched Above Zara */}
+        {/* Golden Crown Perched Above Aaira */}
         <svg
           aria-hidden="true"
           viewBox="0 0 48 26"
@@ -37,14 +38,11 @@ export const ZaraCrownWordmark: React.FC<{
             compact ? 'text-[28px]' : 'text-[32px] sm:text-[36px]'
           }`}
         >
-          Zara
+          {brandName}
         </span>
       </div>
       <div className="flex items-center gap-1 text-[11px] sm:text-xs font-medium text-purple-100/90 mt-0.5 whitespace-nowrap">
         <span>{subtitle}</span>
-        <span aria-hidden="true" className="text-pink-400 drop-shadow-[0_0_6px_rgba(244,114,182,0.85)]">
-          💗
-        </span>
       </div>
     </div>
   );

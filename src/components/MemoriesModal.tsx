@@ -89,7 +89,7 @@ export const MemoriesModal: React.FC<MemoriesModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isOwnerVerified || !newTitle.trim() || !newDetails.trim()) return;
+    if (!newTitle.trim() || !newDetails.trim()) return;
 
     audioService.playChime('heart');
     onAddMemory({
@@ -161,7 +161,7 @@ export const MemoriesModal: React.FC<MemoriesModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center p-2 rounded-full text-slate-400 hover:text-white bg-slate-800/50 hover:bg-slate-800 cursor-pointer shrink-0"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center p-2 rounded-full text-slate-400 hover:text-white bg-slate-800/50 hover:bg-slate-800 cursor-pointer shrink-0"
             aria-label="Close Memories"
           >
             <X className="w-5 h-5" />
@@ -195,7 +195,7 @@ export const MemoriesModal: React.FC<MemoriesModalProps> = ({
                   key={chip.id}
                   type="button"
                   onClick={() => setCategoryFilter(chip.id)}
-                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[38px] px-3 rounded-lg text-[11px] font-semibold border cursor-pointer whitespace-nowrap ${
                     categoryFilter === chip.id
                       ? 'bg-pink-600 border-pink-400 text-white'
                       : 'bg-slate-900/80 border-white/10 text-slate-300 hover:text-white'
@@ -336,7 +336,7 @@ export const MemoriesModal: React.FC<MemoriesModalProps> = ({
                       <div className="min-w-0">
                         <div className="flex items-center flex-wrap gap-2 mb-1">
                           <span
-                            className={`text-[10px] px-2 py-0.5 rounded-full font-medium whitespace-nowrap ${
+                            className={`text-[10px] px-2 py-0.5 rounded-md font-medium whitespace-nowrap ${
                               m.category === 'promise' || m.category === 'romantic'
                                 ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
                                 : m.category === 'secret'
@@ -347,7 +347,7 @@ export const MemoriesModal: React.FC<MemoriesModalProps> = ({
                             {formatCategory(m.category)}
                           </span>
                           <span className="text-xs font-semibold text-pink-200">{m.title}</span>
-                          <span className="text-[10px] text-emerald-400 font-mono">
+                          <span className="text-[10px] text-emerald-400 font-mono tabular-nums">
                             {formatMemoryAgeBadge(m.createdAtMs, m.date)}
                           </span>
                         </div>
@@ -358,7 +358,7 @@ export const MemoriesModal: React.FC<MemoriesModalProps> = ({
                           <button
                             type="button"
                             onClick={() => startEdit(m)}
-                            className="p-1.5 text-slate-400 hover:text-sky-300 transition-colors cursor-pointer"
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-sky-300 hover:bg-slate-800/60 transition-colors cursor-pointer"
                             title="Edit memory"
                             aria-label="Edit memory"
                           >
@@ -368,7 +368,7 @@ export const MemoriesModal: React.FC<MemoriesModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteItem(m)}
-                          className="p-1.5 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+                          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-rose-400 hover:bg-slate-800/60 transition-colors cursor-pointer"
                           title="Delete memory (requires confirmation)"
                           aria-label="Delete memory"
                         >
@@ -393,7 +393,7 @@ export const MemoriesModal: React.FC<MemoriesModalProps> = ({
                     className="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-purple-500/30 text-white text-xs focus:outline-none focus:border-pink-500"
                   />
                   <textarea
-                    placeholder="Write anything important you want Zara to remember long-term..."
+                    placeholder="Write anything important you want Aaira to remember long-term..."
                     rows={2}
                     value={newDetails}
                     onChange={(e) => setNewDetails(e.target.value)}

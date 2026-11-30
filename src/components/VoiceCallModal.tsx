@@ -186,7 +186,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     setZaraCaption(
       audioOnly
         ? 'Calling...'
-        : 'Zara connecting live video call...'
+        : 'Aaira connecting live video call...'
     );
     setIsMuted(false);
     setMicVolume(0);
@@ -355,7 +355,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       if (res.ok) {
         window.setTimeout(() => {
           controllerRef.current?.sendTextInCall(
-            'Zara camera is on, look at me and tell me how I look!'
+            'Aaira camera is on, look at me and tell me how I look!'
           );
         }, 700);
       } else if (res.error) {
@@ -374,7 +374,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       if (res.ok) {
         window.setTimeout(() => {
           controllerRef.current?.sendTextInCall(
-            'Zara look at my mobile screen and tell me what you see!'
+            'Aaira look at my mobile screen and tell me what you see!'
           );
         }, 900);
       } else if (res.fallbackNeeded) {
@@ -392,7 +392,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         zaraVision.setUploadedScreenSnapshot(reader.result);
         window.setTimeout(() => {
           controllerRef.current?.sendTextInCall(
-            'Zara look at my mobile screen and tell me what is on it!'
+            'Aaira look at my mobile screen and tell me what is on it!'
           );
         }, 300);
       }
@@ -424,7 +424,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     return (
       <div
         role="region"
-        aria-label="Active Zara Audio Call"
+        aria-label="Active Aaira Audio Call"
         className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[68] w-[calc(100%-1.5rem)] max-w-md rounded-2xl bg-[#160736]/95 backdrop-blur-xl border border-purple-400/45 shadow-[0_12px_36px_rgba(147,51,234,0.45)] px-3 py-2 flex items-center justify-between gap-2 select-none"
       >
         <button
@@ -447,15 +447,14 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           >
             <img
               src={activePortrait.src}
-              alt="Zara Audio Call Active"
+              alt="Aaira Audio Call Active"
               className="w-full h-full object-cover object-top"
             />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
               <span className="text-xs font-extrabold text-white truncate">
-                Zara Audio Call
+                Aaira Audio Call
               </span>
               <span className="text-[11px] font-mono text-emerald-300 tabular-nums shrink-0">
                 {callStatus === 'connecting' ? 'Calling...' : formatDuration(callSeconds)}
@@ -477,7 +476,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           <button
             type="button"
             onClick={handleToggleMute}
-            className={`min-h-[38px] min-w-[38px] rounded-xl border flex items-center justify-center cursor-pointer transition-colors ${
+            className={`min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center cursor-pointer transition-colors ${
               isMuted
                 ? 'bg-amber-950 border-amber-400 text-amber-300'
                 : 'bg-emerald-950 border-emerald-400 text-emerald-300'
@@ -490,7 +489,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           <button
             type="button"
             onClick={() => onToggleMinimize?.()}
-            className="min-h-[38px] min-w-[38px] rounded-xl bg-purple-900/70 hover:bg-purple-800/80 border border-purple-300/25 text-purple-100 flex items-center justify-center cursor-pointer"
+            className="min-h-[44px] min-w-[44px] rounded-xl bg-purple-900/70 hover:bg-purple-800/80 border border-purple-300/25 text-purple-100 flex items-center justify-center cursor-pointer"
             aria-label="Expand Audio Call"
           >
             <Maximize2 className="w-4 h-4" />
@@ -499,7 +498,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           <button
             type="button"
             onClick={handleEndCall}
-            className="min-h-[38px] min-w-[38px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center cursor-pointer"
+            className="min-h-[44px] min-w-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center cursor-pointer"
             aria-label="End Audio Call"
           >
             <PhoneOff className="w-4 h-4" />
@@ -673,7 +672,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             <button
               type="button"
               onClick={handleTapCircle}
-              aria-label="Zara Call Portrait"
+              aria-label="Aaira Call Portrait"
               className={`relative z-10 w-[188px] h-[188px] sm:w-[206px] sm:h-[206px] rounded-full overflow-hidden border-[3.5px] transition-all duration-200 cursor-pointer ${
                 isZaraSpeaking
                   ? 'border-fuchsia-300 shadow-[0_0_42px_rgba(232,121,249,0.85)] scale-[1.03]'
@@ -695,7 +694,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
               ) : (
                 <img
                   src={activePortrait.src}
-                  alt="Zara"
+                  alt="Aaira"
                   referrerPolicy="no-referrer"
                   style={{ objectPosition: activePortrait.objectPosition || '50% 22%' }}
                   className="w-full h-full object-cover"
@@ -704,10 +703,10 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             </button>
           </div>
 
-          {/* Caller Identity: Zara + Blue Verified Checkmark */}
+          {/* Caller Identity: Aaira + Blue Verified Checkmark */}
           <div className="mt-4 flex items-center justify-center gap-2">
             <h2 className="text-[28px] sm:text-[32px] font-bold text-white tracking-tight leading-none">
-              Zara
+              Aaira
             </h2>
             <ZaraVerifiedCheckBadge className="w-6 h-6 shrink-0" />
           </div>
@@ -853,9 +852,9 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             </div>
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {[
-                'Zara WhatsApp open karke message karo Assalam o Alaikum',
-                'Zara YouTube pe song play karo',
-                'Zara back karo',
+                'Aaira WhatsApp open karke message karo Assalam o Alaikum',
+                'Aaira YouTube pe song play karo',
+                'Aaira back karo',
               ].map((promptText, idx) => (
                 <button
                   key={idx}
@@ -1030,7 +1029,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                 setActiveSubPanel((prev) => (prev === 'voice' ? 'none' : 'voice'));
               }}
               className="flex flex-col items-center justify-center gap-1.5 cursor-pointer group"
-              aria-label="Zara Voice & Speaker Options"
+              aria-label="Aaira Voice & Speaker Options"
             >
               <span
                 className={`w-13 h-13 rounded-full border flex items-center justify-center transition-all group-active:scale-95 ${
