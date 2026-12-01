@@ -597,11 +597,14 @@ function isWarmupOrGatewayResponse(res: Response): boolean {
 
 export async function waitUntilServerAwake(maxPolls = 5, intervalMs = 1500): Promise<boolean> {
   for (let i = 0; i < maxPolls; i++) {
+    const probeCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const probeTimer = probeCtrl ? window.setTimeout(() => probeCtrl.abort(), 3500) : null;
     try {
       const probe = await fetch(`/api/health?_wake=${Date.now()}`, {
         method: 'GET',
         cache: 'no-store',
         credentials: 'include',
+        signal: probeCtrl ? probeCtrl.signal : undefined,
       });
       if (isProxyAuthGateResponse(probe)) {
         setApiConnectionIssue('proxy_auth_required');
@@ -620,7 +623,11 @@ export async function waitUntilServerAwake(maxPolls = 5, intervalMs = 1500): Pro
           }
         } catch {}
       }
-    } catch {}
+    } catch {
+      // probe failed or timed out
+    } finally {
+      if (probeTimer !== null) window.clearTimeout(probeTimer);
+    }
     await new Promise((r) => setTimeout(r, intervalMs));
   }
   return false;
@@ -630,18 +637,21 @@ export async function waitUntilServerAwake(maxPolls = 5, intervalMs = 1500): Pro
  * Wraps fetch() for /api/* calls:
  * 1. Automatically attaches cryptographic Firebase Owner Bearer token (when verified & unlocked)
  *    or X-Zara-Guest-Lock: 1 (when Guest-Safe Lock is active).
- * 2. Fails fast when Cloud Run preview proxy gates requests to /__cookie_check.html.
- * 3. Rides through Cloud Run container cold-starts seamlessly without page reloads.
+ * 2. Enforces bounded per-attempt timeoutMs (default 18s) so stalled mobile connections never wait 10+ minutes.
+ * 3. Fails fast when Cloud Run preview proxy gates requests to /__cookie_check.html.
+ * 4. Rides through Cloud Run container cold-starts seamlessly without page reloads.
  */
 export async function fetchWithContainerWakeup(
   input: string,
   init?: RequestInit,
   options?: {
     maxWakeRetries?: number;
+    timeoutMs?: number;
     onWakingUp?: () => void;
   }
 ): Promise<Response> {
   const maxRetries = options?.maxWakeRetries ?? 2;
+  const perAttemptTimeoutMs = Math.max(2500, options?.timeoutMs ?? 18000);
   let lastErr: unknown = null;
 
   const ownerHeaders = await getOwnerAuthHeaders();
@@ -663,9 +673,30 @@ export async function fetchWithContainerWakeup(
   }
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (init?.signal?.aborted) {
+      throw new DOMException('Request aborted', 'AbortError');
+    }
+    const attemptCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timedOut = false;
+    const onParentAbort = () => {
+      try {
+        attemptCtrl?.abort();
+      } catch {}
+    };
+    if (init?.signal && attemptCtrl) {
+      init.signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+    const timeoutId = attemptCtrl
+      ? window.setTimeout(() => {
+          timedOut = true;
+          attemptCtrl.abort();
+        }, perAttemptTimeoutMs)
+      : null;
+
     try {
       const res = await fetch(input, {
         ...init,
+        signal: attemptCtrl ? attemptCtrl.signal : init?.signal,
         headers: mergedHeaders,
         credentials: init?.credentials || 'include',
       });
@@ -682,7 +713,7 @@ export async function fetchWithContainerWakeup(
 
       if (attempt < maxRetries) {
         options?.onWakingUp?.();
-        const awake = await waitUntilServerAwake(2, 1200 + attempt * 400);
+        const awake = await waitUntilServerAwake(2, 900 + attempt * 350);
         if (!awake && lastApiConnectionIssue === 'proxy_auth_required') {
           return res;
         }
@@ -690,19 +721,27 @@ export async function fetchWithContainerWakeup(
       }
       return res;
     } catch (err) {
-      lastErr = err;
+      lastErr = timedOut ? new Error(`Request timed out after ${Math.round(perAttemptTimeoutMs / 1000)}s`) : err;
+      if (init?.signal?.aborted) {
+        throw err;
+      }
       setApiConnectionIssue('network_error');
       if (attempt < maxRetries) {
         options?.onWakingUp?.();
-        await new Promise((r) => setTimeout(r, 1000 + attempt * 500));
-        const awake = await waitUntilServerAwake(1, 1000);
+        await new Promise((r) => setTimeout(r, 700 + attempt * 400));
+        const awake = await waitUntilServerAwake(1, 900);
         if (!awake && lastApiConnectionIssue === 'proxy_auth_required') {
           break;
         }
         continue;
       }
+    } finally {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      if (init?.signal && attemptCtrl) {
+        init.signal.removeEventListener('abort', onParentAbort);
+      }
     }
   }
 
-  throw lastErr instanceof Error ? lastErr : new Error('Network request failed during wakeup');
+  throw lastErr instanceof Error ? lastErr : new Error('Network request failed or timed out');
 }

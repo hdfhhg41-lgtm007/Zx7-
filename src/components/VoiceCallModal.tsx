@@ -114,6 +114,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const [zaraCaption, setZaraCaption] = useState('Calling...');
   const [quickText, setQuickText] = useState('');
   const [callError, setCallError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [copiedLiveCaption, setCopiedLiveCaption] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [activeSubPanel, setActiveSubPanel] = useState<'none' | 'keypad' | 'voice'>('none');
@@ -202,12 +203,22 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       {
         onStatusChange: (st) => {
           setCallStatus(st);
-          if (st === 'connected' || st === 'fallback_connected') {
+          if (st === 'connected') {
+            setCallError(null);
             setZaraCaption(
               audioOnly
-                ? 'Live ON — Listening patiently, speak freely anytime.'
+                ? 'Live Audio ON — Listening patiently, speak freely anytime.'
                 : 'Live Video ON — Listening patiently, speak freely anytime.'
             );
+          } else if (st === 'fallback_connected') {
+            setCallError(null);
+            setZaraCaption(
+              audioOnly
+                ? 'Voice Call ON — Speak anytime, I am listening.'
+                : 'Video Voice ON — Speak anytime, I am listening.'
+            );
+          } else if (st === 'error') {
+            setZaraCaption('Call connection failed');
           }
         },
         onMicVolume: (vol) => setMicVolume(vol),
@@ -289,7 +300,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       ctrl.stop();
       controllerRef.current = null;
     };
-  }, [isOpen]);
+  }, [isOpen, retryNonce]);
 
   if (!isOpen) return null;
 
@@ -457,7 +468,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                 Aaira Audio Call
               </span>
               <span className="text-[11px] font-mono text-emerald-300 tabular-nums shrink-0">
-                {callStatus === 'connecting' ? 'Calling...' : formatDuration(callSeconds)}
+                {callStatus === 'connecting'
+                  ? 'Calling...'
+                  : callStatus === 'error'
+                  ? 'Failed'
+                  : formatDuration(callSeconds)}
               </span>
             </div>
             <p className="text-[11px] text-purple-200 truncate">
@@ -733,7 +748,9 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             </div>
             <span className="text-sm font-medium text-purple-100/90 tabular-nums">
               {callStatus === 'connecting'
-                ? 'Calling...'
+                ? 'Connecting...'
+                : callStatus === 'error'
+                ? 'Connection Failed'
                 : `${formatDuration(callSeconds)} · ${
                     isZaraSpeaking
                       ? 'Speaking...'
@@ -741,7 +758,9 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                       ? 'Muted'
                       : isUserSpeaking
                       ? 'Listening...'
-                      : 'Live · Listening'
+                      : callStatus === 'fallback_connected'
+                      ? 'Voice Turn · Listening'
+                      : 'Live Audio · Listening'
                   }`}
             </span>
           </div>
@@ -817,9 +836,23 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
               </div>
             )}
 
-            {callError && (
-              <div className="px-3 py-1.5 rounded-2xl bg-rose-950/90 border border-rose-400/70 text-[11px] text-rose-200 text-center">
-                {callError}
+            {(callError || callStatus === 'error') && (
+              <div className="px-3 py-2 rounded-2xl bg-rose-950/90 border border-rose-400/70 text-[11px] text-rose-200 text-center space-y-1.5">
+                <p>{callError || 'Live call could not connect — check internet or server URL.'}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioService.unlock();
+                    setCallError(null);
+                    setCallSeconds(0);
+                    setCallStatus('connecting');
+                    setZaraCaption('Reconnecting...');
+                    setRetryNonce((n) => n + 1);
+                  }}
+                  className="px-3 py-1 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-bold text-[11px] cursor-pointer"
+                >
+                  Retry Call
+                </button>
               </div>
             )}
 

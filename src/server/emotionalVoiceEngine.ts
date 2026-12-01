@@ -67,7 +67,7 @@ export function detectReplyLanguage(
   const sample = (text || '').trim();
   const hint = (hintLanguage || '').toLowerCase();
 
-  // Script-based authoritative checks first
+  // 1. Script-based authoritative checks first (always override stale hints on mid-conversation switches)
   if (/[\u0900-\u097F]/.test(sample)) {
     return 'hindi';
   }
@@ -75,27 +75,47 @@ export function detectReplyLanguage(
     return 'urdu';
   }
 
-  // Roman script clues distinguishing Roman Urdu (Pakistani conversational) vs Roman Hindi vs English
+  // 2. Roman script clues distinguishing Roman Urdu (Pakistani conversational) vs Roman Hindi vs English
   const lower = sample.toLowerCase();
   const hasUrduWords =
-    /\b(assalam|alaikum|shukriya|mehrbani|kya haal|theek hoon|aapka|mera|meri|batayein|zaroor|khushi|udaas|pyar|bilkul|samajh|karoon|sakoon|sakti|hoon|hain|achha ji|hadd hoti|naraz|rooth|kis se|kahan the|yaad aayi|jaan|khayal|chup|bakwas|nakhre|tang aa|dimag kharab)\b/i.test(
+    /\b(assalam|alaikum|walekum|shukriya|mehrbani|kya haal|theek hoon|thik hoon|aapka|aapki|aapse|mera|meri|batayein|zaroor|khushi|udaas|pyar|bilkul|samajh|karoon|sakoon|sakti|hoon|hain|achha ji|hadd hoti|naraz|rooth|kis se|kahan the|yaad aayi|jaan|khayal|chup|bakwas|nakhre|tang aa|dimag kharab|kardo|karo|rahi|raha|rahe|mujhe|tumhe|hamara|hamari|yaar|zindagi|masla|baat|sunao|suno)\b/i.test(
       lower
     );
   const hasHindiWords =
-    /\b(namaste|dhanyavaad|dhanyawad|kripaya|kaise ho|bahut accha|samjha|sahayata|chinta|khush|pyaar|dhire|madad karoon|kaise hain|kya haal hai|theek hun)\b/i.test(
+    /\b(namaste|namaskar|dhanyavaad|dhanyawad|kripaya|kripya|kaise ho|bahut accha|bahut badhiya|samjha|sahayata|chinta|khush|pyaar|dheere|madad karoon|kaise hain|kya haal hai|theek hun|thik hun|bataiye|batao|bharat|bhagwan|kripa|accha|theek hai|kya kar rahe)\b/i.test(
       lower
     );
 
-  if (hint === 'hindi') return 'hindi';
-  if (hint === 'urdu' || hint === 'roman_urdu' || hint === 'punjabi' || hint === 'ur-pk') return 'urdu';
+  // If hint explicitly says 'auto', never let it mask spoken Hindi/Urdu/English detection
+  if (hint === 'auto' || !hint) {
+    if (hasHindiWords && !hasUrduWords) return 'hindi';
+    if (hasUrduWords) return 'urdu';
+    if (hasHindiWords) return 'hindi';
+    return 'english';
+  }
+
+  if (hint === 'hindi') {
+    // Only stay Hindi unless clearly Urdu script or strong pure English sentence without Desi markers
+    if (!hasHindiWords && !hasUrduWords && /^[a-z0-9\s.,!?'"-]+$/i.test(sample) && sample.split(/\s+/).length >= 3) {
+      return 'english';
+    }
+    return 'hindi';
+  }
+  if (hint === 'urdu' || hint === 'roman_urdu' || hint === 'punjabi' || hint === 'ur-pk') {
+    if (!hasHindiWords && !hasUrduWords && /^[a-z0-9\s.,!?'"-]+$/i.test(sample) && sample.split(/\s+/).length >= 3) {
+      return 'english';
+    }
+    if (hasHindiWords && !hasUrduWords) return 'hindi';
+    return 'urdu';
+  }
   if (hint === 'english') {
     if (hasUrduWords) return 'urdu';
     if (hasHindiWords && !hasUrduWords) return 'hindi';
     return 'english';
   }
 
-  if (hasUrduWords) return 'urdu';
   if (hasHindiWords && !hasUrduWords) return 'hindi';
+  if (hasUrduWords) return 'urdu';
   return 'english';
 }
 

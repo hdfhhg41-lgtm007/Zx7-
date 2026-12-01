@@ -78,6 +78,7 @@ import {
   SpokenNotificationConfig,
   TtsEngineId,
   VisionMode,
+  VoiceEngineMode,
   WhatsAppContactItem,
   ZaraEmotionMode,
   ZaraUiThemeId,
@@ -2072,6 +2073,98 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Female Only
                   </span>
                 </div>
+
+                {/* Voice Engine Selection Priority (Custom / ElevenLabs vs Gemini Neural vs System TTS) */}
+                {(() => {
+                  const activeEngineMode: VoiceEngineMode = config.voiceEngineMode || 'auto';
+                  const lastDiag = audioService.getLastVoicePlaybackDiagnostic();
+                  const engineChoices: Array<{
+                    id: VoiceEngineMode;
+                    title: string;
+                    sub: string;
+                  }> = [
+                    {
+                      id: 'elevenlabs_custom',
+                      title: 'Custom / ElevenLabs',
+                      sub: 'Emotional Real Female',
+                    },
+                    {
+                      id: 'auto',
+                      title: 'Auto Neural (Recommended)',
+                      sub: 'ElevenLabs -> Gemini -> System',
+                    },
+                    {
+                      id: 'gemini_neural',
+                      title: 'Gemini Neural Female',
+                      sub: 'Fast Multilingual Voice',
+                    },
+                    {
+                      id: 'system_tts',
+                      title: 'Device System TTS',
+                      sub: 'Offline Basic Voice',
+                    },
+                  ];
+                  return (
+                    <div className="p-2.5 rounded-xl bg-slate-950/90 border border-fuchsia-500/35 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold text-fuchsia-300">
+                          Voice Engine Selection (Active Output)
+                        </span>
+                        <span className="text-[10px] font-bold text-cyan-300 truncate">
+                          {activeEngineMode === 'system_tts'
+                            ? 'System Default TTS'
+                            : activeEngineMode === 'elevenlabs_custom'
+                            ? 'Custom / ElevenLabs Priority'
+                            : activeEngineMode === 'gemini_neural'
+                            ? 'Gemini Neural Female'
+                            : 'Auto Neural Priority'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {engineChoices.map((choice) => {
+                          const isSelected = activeEngineMode === choice.id;
+                          return (
+                            <button
+                              key={choice.id}
+                              type="button"
+                              onClick={() => {
+                                audioService.setVoiceEngineMode(choice.id);
+                                onUpdateConfig({ voiceEngineMode: choice.id });
+                                setAppToast(`Voice Engine set to ${choice.title} ✓`);
+                              }}
+                              className={`min-h-[44px] px-2.5 py-1.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-fuchsia-600/30 border-fuchsia-400 text-white'
+                                  : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-fuchsia-400/50'
+                              }`}
+                            >
+                              <div className="text-[11px] font-extrabold truncate">{choice.title}</div>
+                              <div className="text-[10px] text-slate-400 truncate">{choice.sub}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {lastDiag && (
+                        <div className="text-[10px] text-slate-300/90 flex items-center justify-between gap-2 pt-0.5">
+                          <span className="truncate">Last Spoken: {lastDiag.detail}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-bold shrink-0 ${
+                              lastDiag.channel === 'android_tts' || lastDiag.channel === 'browser_tts'
+                                ? 'bg-amber-950 text-amber-200 border border-amber-500/40'
+                                : lastDiag.channel === 'failed'
+                                ? 'bg-rose-950 text-rose-200 border border-rose-500/40'
+                                : 'bg-emerald-950 text-emerald-200 border border-emerald-500/40'
+                            }`}
+                          >
+                            {lastDiag.channel === 'android_tts' || lastDiag.channel === 'browser_tts'
+                              ? 'System TTS'
+                              : 'Neural/Custom ✓'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Automatic Emotional Voice Toggle */}
                 <button

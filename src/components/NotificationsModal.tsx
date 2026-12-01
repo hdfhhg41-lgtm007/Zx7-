@@ -114,7 +114,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         await audioService.playAudioBase64(res.audio, 1.0, undefined, undefined, 'WhatsApp Digest');
       } else if (res.digestText) {
         await audioService.speakText(res.digestText, {
-          language: language === 'auto' ? 'urdu' : language,
+          language,
           voiceName,
         });
       }
@@ -382,7 +382,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                         onClick={() => {
                           audioService.unlock();
                           audioService.speakText(digestResult.digestText, {
-                            language: language === 'auto' ? 'urdu' : language,
+                            language,
                             voiceName,
                           });
                         }}
@@ -513,7 +513,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                             audioService.unlock();
                             const speech = buildSpokenNotificationAnnouncement(n, spokenConfig);
                             audioService.speakText(speech, {
-                              language: language === 'auto' ? 'urdu' : language,
+                              language,
                               voiceName,
                             });
                           }}

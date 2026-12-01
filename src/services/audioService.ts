@@ -6,8 +6,22 @@ import {
   CustomVoiceStatus,
   ElevenLabsVoiceStatus,
   TtsEngineId,
+  VoiceEngineMode,
   ZaraEmotionMode,
 } from '../types';
+
+export interface VoicePlaybackDiagnostic {
+  channel:
+    | 'elevenlabs_keystore'
+    | 'elevenlabs_proxy'
+    | 'gemini_custom'
+    | 'gemini_neural'
+    | 'android_tts'
+    | 'browser_tts'
+    | 'failed';
+  detail: string;
+  atIso: string;
+}
 
 type SpeakingListener = (isSpeaking: boolean) => void;
 export type AssistantPlaybackState = 'playing' | 'paused' | 'stopped';
@@ -90,6 +104,7 @@ class AudioManager {
   private livePendingChunks: Float32Array[] = [];
   private livePendingSamples = 0;
   private liveFlushTimer: number | null = null;
+  private liveIdleWatchdogTimer: number | null = null;
   private liveStreamStarted = false;
   private nextLiveStartTime = 0;
 
@@ -105,10 +120,12 @@ class AudioManager {
   private isUnlocked = false;
   private activePlaybackId = 0;
   private preferredTtsEngine: TtsEngineId = 'hunter_tts_ultra_premium';
+  private voiceEngineMode: VoiceEngineMode = 'auto';
   private preferredElevenLabsVoiceId = '';
   private emotionalVoiceDefault = true;
   private nativeElevenLabsPlaying = false;
   private nativeElevenLabsCompletionResolver: ((ok: boolean) => void) | null = null;
+  private lastVoiceDiagnostic: VoicePlaybackDiagnostic | null = null;
   private ttsMemoryCache = new Map<
     string,
     { audio: string; mimeType: 'audio/wav' | 'audio/mpeg'; providerUsed?: string }
@@ -118,6 +135,37 @@ class AudioManager {
     Promise<{ audio: string; mimeType: 'audio/wav' | 'audio/mpeg'; providerUsed?: string } | null>
   >();
   private listeners = new Set<SpeakingListener>();
+
+  setVoiceEngineMode(mode: VoiceEngineMode) {
+    this.voiceEngineMode = mode || 'auto';
+  }
+
+  getVoiceEngineMode(): VoiceEngineMode {
+    return this.voiceEngineMode;
+  }
+
+  getLastVoicePlaybackDiagnostic(): VoicePlaybackDiagnostic | null {
+    return this.lastVoiceDiagnostic;
+  }
+
+  shouldClientHandleKeystoreElevenLabs(): boolean {
+    return (
+      this.hasNativeElevenKeystoreKey() &&
+      this.voiceEngineMode !== 'gemini_neural' &&
+      this.voiceEngineMode !== 'system_tts'
+    );
+  }
+
+  private recordDiagnostic(
+    channel: VoicePlaybackDiagnostic['channel'],
+    detail: string
+  ) {
+    this.lastVoiceDiagnostic = {
+      channel,
+      detail,
+      atIso: new Date().toISOString(),
+    };
+  }
 
   setPreferredTtsEngine(engine: TtsEngineId) {
     this.preferredTtsEngine = engine;
@@ -642,6 +690,10 @@ class AudioManager {
       window.clearTimeout(this.liveFlushTimer);
       this.liveFlushTimer = null;
     }
+    if (this.liveIdleWatchdogTimer !== null) {
+      window.clearTimeout(this.liveIdleWatchdogTimer);
+      this.liveIdleWatchdogTimer = null;
+    }
     this.livePendingChunks = [];
     this.livePendingSamples = 0;
     this.liveStreamStarted = false;
@@ -712,6 +764,33 @@ class AudioManager {
       this.liveSources.add(source);
       this.setSpeakingState(true);
 
+      // Watchdog prevents suspended AudioContext or missed onended from locking live echo guard indefinitely
+      if (this.liveIdleWatchdogTimer !== null) {
+        window.clearTimeout(this.liveIdleWatchdogTimer);
+      }
+      const watchdogMs = Math.min(20000, Math.max(3000, Math.ceil((this.nextLiveStartTime - ctx.currentTime) * 1000) + 2500));
+      this.liveIdleWatchdogTimer = window.setTimeout(() => {
+        this.liveIdleWatchdogTimer = null;
+        if (this.liveSources.size > 0 && this.livePendingChunks.length === 0) {
+          this.liveSources.forEach((s) => {
+            try {
+              s.onended = null;
+              s.stop();
+              s.disconnect();
+            } catch {}
+          });
+          this.liveSources.clear();
+          this.nextLiveStartTime = 0;
+          this.liveStreamStarted = false;
+          if (!this.currentSource && !this.currentAudio) {
+            this.setSpeakingState(false);
+            if (this.keepAliveHoldEnabled) {
+              this.restoreSilentKeepAliveLoop();
+            }
+          }
+        }
+      }, watchdogMs);
+
       source.onended = () => {
         this.liveSources.delete(source);
         if (
@@ -720,6 +799,10 @@ class AudioManager {
           !this.currentSource &&
           !this.currentAudio
         ) {
+          if (this.liveIdleWatchdogTimer !== null) {
+            window.clearTimeout(this.liveIdleWatchdogTimer);
+            this.liveIdleWatchdogTimer = null;
+          }
           this.nextLiveStartTime = 0;
           this.liveStreamStarted = false;
           this.setSpeakingState(false);
@@ -732,6 +815,10 @@ class AudioManager {
       source.start(startAt);
     } catch (err) {
       console.warn('Live PCM flush warning:', err);
+      this.liveSources.clear();
+      this.nextLiveStartTime = 0;
+      this.liveStreamStarted = false;
+      this.setSpeakingState(false);
     }
   }
 
@@ -1043,7 +1130,7 @@ class AudioManager {
         audio.onerror = () => complete(false);
         const bytesPerSec = mimeType === 'audio/mpeg' ? 16000 : 48000;
         const estDurationMs = Math.ceil((Math.max(0, rawBuffer.byteLength - 44) / bytesPerSec / rate) * 1000);
-        const safeTimeoutMs = Math.min(240000, Math.max(30000, estDurationMs + 12000));
+        const safeTimeoutMs = Math.min(180000, Math.max(8000, estDurationMs + 6000));
         this.safetyTimer = window.setTimeout(() => {
           if (this.playbackState !== 'paused') complete(true);
         }, safeTimeoutMs);
@@ -1263,7 +1350,7 @@ class AudioManager {
               elevenLabsVoiceId: elevenVoice || undefined,
             }),
           },
-          { maxWakeRetries: 1 }
+          { maxWakeRetries: 1, timeoutMs: 12000 }
         );
 
         if (!res.ok) return null;
@@ -1577,7 +1664,19 @@ class AudioManager {
     this.lastSpokenLabel = cleanCheck.slice(0, 80);
     this.lastSpokenOptions = options ? { ...options, base64Audio: undefined } : undefined;
 
+    const engineMode = this.voiceEngineMode || 'auto';
+
+    // 1. Explicit System Device TTS mode bypasses cloud/ElevenLabs synthesis immediately
+    if (engineMode === 'system_tts') {
+      await this.speakWithOfflineFallback(cleanCheck, {
+        ...options,
+        voiceName,
+      });
+      return;
+    }
+
     const shouldPreferNativeKeystoreEleven =
+      engineMode !== 'gemini_neural' &&
       this.hasNativeElevenKeystoreKey() &&
       Boolean(cleanCheck) &&
       options?.ttsProvider !== 'elevenlabs' &&
@@ -1594,7 +1693,14 @@ class AudioManager {
           onStart: options?.onStart,
           onEnd: options?.onEnd,
         });
-        if (nativeRes.ok || myPlaybackId !== this.activePlaybackId) return;
+        if (nativeRes.ok) {
+          this.recordDiagnostic(
+            'elevenlabs_keystore',
+            `ElevenLabs (${nativeRes.modelIdUsed || 'eleven_v3'}) via Android Keystore`
+          );
+          return;
+        }
+        if (myPlaybackId !== this.activePlaybackId) return;
       }
 
       const mimeType: 'audio/wav' | 'audio/mpeg' =
@@ -1607,11 +1713,20 @@ class AudioManager {
         cleanCheck,
         mimeType
       );
-      if (played || myPlaybackId !== this.activePlaybackId) return;
+      if (played) {
+        const ch =
+          options.ttsProvider === 'elevenlabs'
+            ? 'elevenlabs_proxy'
+            : options.ttsProvider === 'gemini_custom_voice'
+            ? 'gemini_custom'
+            : 'gemini_neural';
+        this.recordDiagnostic(ch, `Cloud female voice (${options.ttsProvider || 'neural'})`);
+        return;
+      }
+      if (myPlaybackId !== this.activePlaybackId) return;
     }
 
-    // In APK with Android Keystore ElevenLabs key saved, speak directly via HTTPS api.elevenlabs.io
-    // BEFORE calling /api/tts so blocked proxy cookies never delay or downgrade to robotic TTS.
+    // 2. Direct Android Keystore ElevenLabs BEFORE /api/tts when Auto or Custom/ElevenLabs mode is active
     if (!options?.base64Audio && shouldPreferNativeKeystoreEleven) {
       const nativeRes = await this.speakViaNativeElevenLabsKeystore({
         text: cleanCheck,
@@ -1622,11 +1737,25 @@ class AudioManager {
         onStart: options?.onStart,
         onEnd: options?.onEnd,
       });
-      if (nativeRes.ok || myPlaybackId !== this.activePlaybackId) return;
+      if (nativeRes.ok) {
+        this.recordDiagnostic(
+          'elevenlabs_keystore',
+          `ElevenLabs (${nativeRes.modelIdUsed || 'eleven_v3'}) via Android Keystore`
+        );
+        return;
+      }
+      if (myPlaybackId !== this.activePlaybackId) return;
     }
 
     const ownerSnap = getOwnerAuthSnapshot();
     const verifiedOwner = ownerSnap.isOwnerVerified;
+    const effectiveBackendTtsEngine: TtsEngineId =
+      engineMode === 'gemini_neural'
+        ? 'custom_hunter_tts'
+        : engineMode === 'elevenlabs_custom'
+        ? 'hunter_tts_ultra_premium'
+        : options?.ttsEngine || this.preferredTtsEngine;
+
     const synth = await this.fetchTtsWithDeduplication({
       text: cleanCheck,
       userText: options?.userText,
@@ -1635,7 +1764,7 @@ class AudioManager {
       loveMode: verifiedOwner ? (options?.loveMode ?? true) : false,
       romanceIntensity: verifiedOwner ? (options?.romanceIntensity || 'bold') : 'calm',
       emotionMode: verifiedOwner ? (options?.emotionMode || 'apnapan') : 'calm',
-      ttsEngine: options?.ttsEngine || this.preferredTtsEngine,
+      ttsEngine: effectiveBackendTtsEngine,
       emotionalVoiceEnabled:
         options?.emotionalVoiceEnabled !== undefined
           ? options.emotionalVoiceEnabled
@@ -1650,6 +1779,7 @@ class AudioManager {
 
     if (synth?.audio) {
       if (
+        engineMode !== 'gemini_neural' &&
         this.hasNativeElevenKeystoreKey() &&
         synth.providerUsed !== 'elevenlabs' &&
         synth.providerUsed !== 'gemini_custom_voice'
@@ -1663,7 +1793,14 @@ class AudioManager {
           onStart: options?.onStart,
           onEnd: options?.onEnd,
         });
-        if (nativeRes.ok || myPlaybackId !== this.activePlaybackId) return;
+        if (nativeRes.ok) {
+          this.recordDiagnostic(
+            'elevenlabs_keystore',
+            `ElevenLabs (${nativeRes.modelIdUsed || 'eleven_v3'}) via Android Keystore`
+          );
+          return;
+        }
+        if (myPlaybackId !== this.activePlaybackId) return;
       }
 
       const played = await this.playAudioBase64(
@@ -1674,7 +1811,17 @@ class AudioManager {
         cleanCheck,
         synth.mimeType
       );
-      if (played || myPlaybackId !== this.activePlaybackId) return;
+      if (played) {
+        const ch =
+          synth.providerUsed === 'elevenlabs'
+            ? 'elevenlabs_proxy'
+            : synth.providerUsed === 'gemini_custom_voice'
+            ? 'gemini_custom'
+            : 'gemini_neural';
+        this.recordDiagnostic(ch, `Cloud female voice (${synth.providerUsed || 'neural'})`);
+        return;
+      }
+      if (myPlaybackId !== this.activePlaybackId) return;
     }
 
     if (myPlaybackId !== this.activePlaybackId) {
@@ -1682,7 +1829,7 @@ class AudioManager {
       return;
     }
 
-    if (this.hasNativeElevenKeystoreKey() && cleanCheck) {
+    if (engineMode !== 'gemini_neural' && this.hasNativeElevenKeystoreKey() && cleanCheck) {
       const nativeRes = await this.speakViaNativeElevenLabsKeystore({
         text: cleanCheck,
         emotionMode: options?.emotionMode,
@@ -1692,13 +1839,278 @@ class AudioManager {
         onStart: options?.onStart,
         onEnd: options?.onEnd,
       });
-      if (nativeRes.ok || myPlaybackId !== this.activePlaybackId) return;
+      if (nativeRes.ok) {
+        this.recordDiagnostic(
+          'elevenlabs_keystore',
+          `ElevenLabs (${nativeRes.modelIdUsed || 'eleven_v3'}) via Android Keystore`
+        );
+        return;
+      }
+      if (myPlaybackId !== this.activePlaybackId) return;
+    }
+
+    if (engineMode === 'elevenlabs_custom') {
+      this.notifyVoiceNotice({
+        available: true,
+        message:
+          'Custom/ElevenLabs voice could not connect right now — using device female fallback so you still hear the reply.',
+        lang: options?.language || 'auto',
+      });
     }
 
     await this.speakWithOfflineFallback(cleanCheck, {
       ...options,
       voiceName,
     });
+  }
+
+  // Incremental sentence queue so chunk 0 plays immediately while chunks 1..N finish downloading in parallel
+  createStreamSpeechQueue(options?: {
+    language?: string;
+    pitch?: number;
+    rate?: number;
+    voiceName?: string;
+    loveMode?: boolean;
+    romanceIntensity?: string;
+    emotionMode?: ZaraEmotionMode;
+    emotionalVoiceEnabled?: boolean;
+    userText?: string;
+  }) {
+    this.stopAudio();
+    this.ensureNativeSpeakerRoute();
+    const myPlaybackId = this.activePlaybackId;
+    const queue: Array<{
+      text: string;
+      audio?: string | null;
+      audioMimeType?: 'audio/wav' | 'audio/mpeg';
+      ttsProvider?: string | null;
+      detectedVoiceLang?: string;
+    }> = [];
+    let ended = false;
+    let draining = false;
+    let waitResolve: (() => void) | null = null;
+    let firstChunkStarted = false;
+
+    const wakeWaiter = () => {
+      if (waitResolve) {
+        const fn = waitResolve;
+        waitResolve = null;
+        fn();
+      }
+    };
+
+    const drainLoop = (async () => {
+      draining = true;
+      while (myPlaybackId === this.activePlaybackId) {
+        if (queue.length === 0) {
+          if (ended) break;
+          await new Promise<void>((res) => {
+            waitResolve = res;
+          });
+          continue;
+        }
+        const item = queue.shift()!;
+        if (myPlaybackId !== this.activePlaybackId) break;
+        const cleanSeg = stripVoiceTags(item.text || '');
+        if (!cleanSeg && !item.audio) continue;
+
+        const rate = options?.rate ?? 1.04;
+        const langForSeg = item.detectedVoiceLang || options?.language || 'auto';
+
+        if (!firstChunkStarted) {
+          firstChunkStarted = true;
+          this.lastSpokenText = cleanSeg;
+          this.lastSpokenLabel = cleanSeg.slice(0, 80);
+        }
+
+        if (this.voiceEngineMode === 'system_tts') {
+          await this.speakWithOfflineFallback(cleanSeg, {
+            language: langForSeg,
+            pitch: options?.pitch,
+            rate,
+            voiceName: options?.voiceName,
+          });
+          continue;
+        }
+
+        const preferKeystore =
+          this.voiceEngineMode !== 'gemini_neural' &&
+          this.hasNativeElevenKeystoreKey() &&
+          Boolean(cleanSeg) &&
+          item.ttsProvider !== 'elevenlabs' &&
+          item.ttsProvider !== 'gemini_custom_voice';
+
+        if (preferKeystore) {
+          const nativeRes = await this.speakViaNativeElevenLabsKeystore({
+            text: cleanSeg,
+            emotionMode: options?.emotionMode,
+            emotionalVoiceEnabled: options?.emotionalVoiceEnabled,
+            rate,
+            waitForPlaybackEnd: true,
+          });
+          if (nativeRes.ok) {
+            this.recordDiagnostic(
+              'elevenlabs_keystore',
+              `ElevenLabs (${nativeRes.modelIdUsed || 'eleven_v3'}) via Android Keystore`
+            );
+            continue;
+          }
+          if (myPlaybackId !== this.activePlaybackId) break;
+        }
+
+        if (item.audio) {
+          const played = await this.playAudioBase64ChunkPreservingQueue(
+            item.audio,
+            rate,
+            cleanSeg,
+            item.audioMimeType === 'audio/mpeg' ? 'audio/mpeg' : 'audio/wav',
+            myPlaybackId
+          );
+          if (played) {
+            const ch =
+              item.ttsProvider === 'elevenlabs'
+                ? 'elevenlabs_proxy'
+                : item.ttsProvider === 'gemini_custom_voice'
+                ? 'gemini_custom'
+                : 'gemini_neural';
+            this.recordDiagnostic(ch, `Streaming female voice (${item.ttsProvider || 'neural'})`);
+            continue;
+          }
+          if (myPlaybackId !== this.activePlaybackId) break;
+        }
+
+        if (cleanSeg) {
+          await this.speakWithOfflineFallback(cleanSeg, {
+            language: langForSeg,
+            pitch: options?.pitch,
+            rate,
+            voiceName: options?.voiceName,
+          });
+        }
+      }
+      draining = false;
+    })();
+
+    return {
+      enqueue: (seg: {
+        text: string;
+        audio?: string | null;
+        audioMimeType?: 'audio/wav' | 'audio/mpeg';
+        ttsProvider?: string | null;
+        detectedVoiceLang?: string;
+      }) => {
+        if (myPlaybackId !== this.activePlaybackId) return;
+        queue.push(seg);
+        wakeWaiter();
+      },
+      finishAndWait: async () => {
+        ended = true;
+        wakeWaiter();
+        await drainLoop;
+      },
+      isActive: () => myPlaybackId === this.activePlaybackId && (draining || !ended),
+    };
+  }
+
+  // Plays a single base64 audio segment without incrementing activePlaybackId so queued segments chain cleanly
+  private async playAudioBase64ChunkPreservingQueue(
+    base64Audio: string,
+    rate: number,
+    spokenLabel: string,
+    mimeType: 'audio/wav' | 'audio/mpeg',
+    expectedPlaybackId: number
+  ): Promise<boolean> {
+    if (!base64Audio || expectedPlaybackId !== this.activePlaybackId) return false;
+    try {
+      const rawBuffer = this.base64ToArrayBuffer(base64Audio);
+      const isScreenHidden =
+        typeof document !== 'undefined' &&
+        (document.visibilityState === 'hidden' || !document.hasFocus?.());
+
+      if (!isScreenHidden) {
+        const ctx = this.getAudioContext();
+        if (ctx.state === 'suspended') {
+          await Promise.race([
+            ctx.resume(),
+            new Promise((_, rej) => window.setTimeout(() => rej(new Error('ctx_suspended')), 900)),
+          ]).catch(() => {});
+        }
+        if (expectedPlaybackId !== this.activePlaybackId) return false;
+        if (ctx.state === 'running') {
+          const masterIn = this.getMasterInputNode();
+          const audioBuffer = await ctx.decodeAudioData(rawBuffer.slice(0));
+          if (expectedPlaybackId !== this.activePlaybackId) return false;
+          this.applySmoothEdgeRamps(audioBuffer, 0.004);
+          const source = ctx.createBufferSource();
+          source.buffer = audioBuffer;
+          source.playbackRate.value = Math.max(0.85, Math.min(1.25, rate || 1.03));
+          const gainNode = ctx.createGain();
+          gainNode.gain.value = 0.96;
+          source.connect(gainNode);
+          gainNode.connect(masterIn);
+          this.currentSource = source;
+          if (spokenLabel) {
+            this.updateLockScreenMetadata('Aaira AI Voice', spokenLabel);
+            this.lastSpokenLabel = spokenLabel;
+          }
+          this.setSpeakingState(true);
+          return await new Promise<boolean>((resolve) => {
+            let finished = false;
+            const actualDurSec = audioBuffer.duration / source.playbackRate.value;
+            const finishOnce = () => {
+              if (finished) return;
+              finished = true;
+              if (this.safetyTimer !== null) {
+                window.clearTimeout(this.safetyTimer);
+                this.safetyTimer = null;
+              }
+              if (this.currentSource === source) {
+                try {
+                  source.onended = null;
+                  source.disconnect();
+                  gainNode.disconnect();
+                } catch {}
+                this.currentSource = null;
+                this.playbackState = 'stopped';
+                this.setSpeakingState(false);
+              }
+              resolve(true);
+            };
+            source.onended = finishOnce;
+            this.safetyTimer = window.setTimeout(() => {
+              if (this.playbackState !== 'paused') finishOnce();
+            }, Math.ceil(actualDurSec * 1000) + 6000);
+            source.start(ctx.currentTime + 0.02);
+          });
+        }
+      }
+      return await this.playViaHtmlAudioElement(rawBuffer, rate, spokenLabel, undefined, undefined, mimeType);
+    } catch {
+      return false;
+    }
+  }
+
+  private detectOfflineSpeechLanguage(cleanText: string, explicitLang?: string): string {
+    const norm = String(explicitLang || 'auto').toLowerCase().trim();
+    if (norm && norm !== 'auto') return norm;
+    if (/[\u0900-\u097F]/.test(cleanText)) return 'hindi';
+    if (/[\u0A00-\u0A7F]/.test(cleanText)) return 'punjabi';
+    if (/[\u0600-\u06FF]/.test(cleanText)) return 'urdu';
+    if (
+      /\b(?:namaste|kaise ho|kaisi ho|kya hal|dhanyavaad|shukriya|batao|samjhao|theek hai|accha|bahut|pyaar|tum|aap|mera|meri|karo|kripya|hindi|dost)\b/i.test(
+        cleanText
+      )
+    ) {
+      return 'hindi';
+    }
+    if (
+      /\b(?:assalam|walaikum|shukriya|mehrbani|kya haal|theek hoon|bohat|mohabbat|pyar|tumhara|aapka|karna|chahiye|sunao|jaani|jaan|yaar)\b/i.test(
+        cleanText
+      )
+    ) {
+      return 'urdu';
+    }
+    return 'english';
   }
 
   private speakWithOfflineFallback(
@@ -1721,7 +2133,7 @@ class AudioManager {
         return;
       }
 
-      const lang = options?.language || 'urdu';
+      const lang = this.detectOfflineSpeechLanguage(cleanText, options?.language);
       const isGurmukhi = /[\u0A00-\u0A7F]/.test(cleanText);
       const isDevanagari = /[\u0900-\u097F]/.test(cleanText);
       const isArabicScript = /[\u0600-\u06FF]/.test(cleanText) && lang === 'arabic';
@@ -1748,6 +2160,7 @@ class AudioManager {
           this.ensureNativeSpeakerRoute();
           const spokenOk = Boolean(nativeBridge.speakNativeTts(cleanText, fallbackLangCode));
           if (spokenOk) {
+            this.recordDiagnostic('android_tts', `Android System TTS (${fallbackLangCode})`);
             this.setSpeakingState(true);
             options?.onStart?.();
             const estMs = Math.min(45000, Math.max(1800, cleanText.length * 72));
@@ -1879,6 +2292,7 @@ class AudioManager {
       }, 450);
 
       try {
+        this.recordDiagnostic('browser_tts', `Browser SpeechSynthesis (${fallbackLangCode})`);
         this.setSpeakingState(true);
         options?.onStart?.();
         chunks.forEach((chunkStr, idx) => {

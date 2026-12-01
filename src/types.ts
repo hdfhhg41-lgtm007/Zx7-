@@ -338,6 +338,7 @@ export interface PersonalityConfig {
   brainMode?: AiBrainEngineId;
   sttEngine?: SttEngineId;
   ttsEngine?: TtsEngineId;
+  voiceEngineMode?: VoiceEngineMode;
   elevenLabsVoiceId?: string;
   enabledAiEngines?: Record<string, boolean>;
 }
@@ -427,6 +428,8 @@ export type AiBrainEngineId =
 export type SttEngineId = 'hunter_stt_beta';
 
 export type TtsEngineId = 'hunter_tts_ultra_premium' | 'custom_hunter_tts';
+
+export type VoiceEngineMode = 'auto' | 'elevenlabs_custom' | 'gemini_neural' | 'system_tts';
 
 export type AllAiSystemId =
   | 'dimaag_llm'

@@ -29,7 +29,11 @@ import {
   type OrchestratedSttResult,
   type OrchestratedTtsResult,
 } from './src/server/aiOrchestrator.ts';
-import { stripEmotionalAudioTags } from './src/server/emotionalVoiceEngine.ts';
+import {
+  detectReplyLanguage,
+  stripEmotionalAudioTags,
+  type DetectedVoiceLanguage,
+} from './src/server/emotionalVoiceEngine.ts';
 import {
   CustomVoiceRegistry,
   isValidGeminiCustomVoiceId,
@@ -1032,6 +1036,7 @@ function resolveLanguageGuidance(
   history: Array<{ role: string; parts: Array<any> }> = []
 ): {
   resolvedLang: ResolvedLanguageCode;
+  detectedVoiceLang: DetectedVoiceLanguage;
   detectedLanguageLabel: string;
   instruction: string;
 } {
@@ -1098,7 +1103,8 @@ function resolveLanguageGuidance(
     ' Preserve natural everyday English phrases/tech terms inside Hindi or Urdu when the user talks in mixed Hindi-English or Urdu-English.' +
     stickyLockRule;
 
-  // If user left language on 'auto' and sent a very short/ambiguous follow-up, inherit conversation's active language
+  // If user left language on 'auto' and sent a very short Desi/sound cue ("hmm", "ji", "acha", "batao"), inherit active history;
+  // NEVER force plain English words ("hello", "hi", "yes", "no", "ok", "thanks") back into previous Urdu/Hindi history!
   const wordCount = sample ? sample.split(/\s+/).filter(Boolean).length : 0;
   const isAmbiguousShortTurn =
     !hasGurmukhi &&
@@ -1108,7 +1114,7 @@ function resolveLanguageGuidance(
     !hasMalayCue &&
     !hasPunjabiCue &&
     wordCount <= 2 &&
-    /^(ok|okay|yes|no|hello|hi|hey|hmm|acha|accha|ji|haan|han|haanji|nahi|theek|thik|solve|live|please|continue|batao|suno)\.?$/i.test(
+    /^(hmm|uhh|acha|accha|ji|haan|han|haanji|nahi|theek|thik|continue|batao|suno)\.?$/i.test(
       sample
     );
   const historyLang =
@@ -1119,6 +1125,12 @@ function resolveLanguageGuidance(
   const effectivePick =
     overrideLang ||
     (selectedLanguage !== 'auto' ? (selectedLanguage as ResolvedLanguageCode) : historyLang);
+
+  const toVoiceLang = (code: ResolvedLanguageCode): DetectedVoiceLanguage => {
+    if (code === 'hindi') return 'hindi';
+    if (code === 'english') return 'english';
+    return 'urdu';
+  };
 
   if (explicitTarget?.isTranslation) {
     const labelMap: Record<ResolvedLanguageCode, string> = {
@@ -1135,6 +1147,7 @@ function resolveLanguageGuidance(
     const targetName = labelMap[explicitTarget.targetLang] || 'English';
     return {
       resolvedLang: explicitTarget.targetLang,
+      detectedVoiceLang: toVoiceLang(explicitTarget.targetLang),
       detectedLanguageLabel: targetName,
       instruction: `TRANSLATION & MULTILINGUAL RULE (${targetName.toUpperCase()}): The user explicitly asked for translation or output in ${targetName}. Preserve the exact original meaning, tone, and nuance without distorting facts, and deliver the final answer clearly in natural ${targetName}.${midSentenceMixNote}`,
     };
@@ -1144,6 +1157,7 @@ function resolveLanguageGuidance(
     const useCyrillic = hasCyrillicUzbek;
     return {
       resolvedLang: 'uzbek',
+      detectedVoiceLang: 'english',
       detectedLanguageLabel: 'Uzbek',
       instruction: useCyrillic
         ? `LANGUAGE RULE (UZBEK — ЎЗБЕКЧА): Reply in natural, fluent, polite Uzbek (Ўзбекча Cyrillic script matching user's script). Never fabricate facts.${midSentenceMixNote}`
@@ -1154,6 +1168,7 @@ function resolveLanguageGuidance(
   if (effectivePick === 'malay' || (!effectivePick && hasMalayCue)) {
     return {
       resolvedLang: 'malay',
+      detectedVoiceLang: 'english',
       detectedLanguageLabel: 'Malay',
       instruction: `LANGUAGE RULE (MALAY — BAHASA MELAYU): Reply in natural, warm, polite everyday Bahasa Melayu (Malaysian Malay).${midSentenceMixNote}`,
     };
@@ -1162,6 +1177,7 @@ function resolveLanguageGuidance(
   if (effectivePick === 'arabic' || (!effectivePick && hasArabicCue)) {
     return {
       resolvedLang: 'arabic',
+      detectedVoiceLang: 'urdu',
       detectedLanguageLabel: 'Arabic',
       instruction: `LANGUAGE RULE (ARABIC — العربية): Reply in clear, warm, natural modern conversational Arabic (العربية).${midSentenceMixNote}`,
     };
@@ -1174,6 +1190,7 @@ function resolveLanguageGuidance(
     if (effectivePick === 'punjabi' || (!effectivePick && hasPunjabiCue)) {
       return {
         resolvedLang: 'punjabi',
+        detectedVoiceLang: 'urdu',
         detectedLanguageLabel: 'Punjabi',
         instruction: hasGurmukhi
           ? `LANGUAGE RULE (PUNJABI — ਪੰਜਾਬੀ): Reply in warm, expressive, friendly everyday Punjabi (ਪੰਜਾਬੀ). Do NOT use romantic pet names.${midSentenceMixNote}`
@@ -1183,6 +1200,7 @@ function resolveLanguageGuidance(
     if (effectivePick === 'hindi' || (!effectivePick && (hasDevanagari || hasRomanHindiLean))) {
       return {
         resolvedLang: 'hindi',
+        detectedVoiceLang: 'hindi',
         detectedLanguageLabel: hasEnglishBlendInSample ? 'Hindi-English (Hinglish)' : 'Hindi',
         instruction: `LANGUAGE RULE (HINDI / HINGLISH — हिंदी): Reply in warm, natural, expressive Hindi (हिंदी Devanagari script; natural Hindi-English mixing is completely welcome if the user mixes English words!). NEVER switch to Urdu script or use romantic pet names.${midSentenceMixNote}`,
       };
@@ -1190,6 +1208,7 @@ function resolveLanguageGuidance(
     if (effectivePick === 'roman_urdu' || effectivePick === 'roman_desi') {
       return {
         resolvedLang: 'roman_urdu',
+        detectedVoiceLang: hasRomanHindiLean ? 'hindi' : 'urdu',
         detectedLanguageLabel: 'Hinglish / Urdu-English',
         instruction: `LANGUAGE RULE (ROMAN URDU / HINGLISH / URDU-ENGLISH — LATIN SCRIPT): Reply naturally in flowing Hinglish or Urdu-English written in Latin letters (e.g. "Arre bilkul! Batao aaj kya scene hai?"), blending English naturally if the user does. NEVER write Urdu/Devanagari scripts or romantic pet names.${midSentenceMixNote}`,
       };
@@ -1197,6 +1216,7 @@ function resolveLanguageGuidance(
     if (effectivePick === 'urdu' || (!effectivePick && hasArabicScript)) {
       return {
         resolvedLang: 'urdu',
+        detectedVoiceLang: 'urdu',
         detectedLanguageLabel: hasEnglishBlendInSample ? 'Urdu-English' : 'Urdu',
         instruction: `LANGUAGE RULE (URDU / URDU-ENGLISH — اردو): Reply in warm, natural, expressive Pakistani Urdu (اردو script; natural everyday English words can blend seamlessly if the user mixes Urdu and English!). NEVER switch to Hindi script or use romantic pet names.${midSentenceMixNote}`,
       };
@@ -1204,12 +1224,14 @@ function resolveLanguageGuidance(
     if (!effectivePick && hasRomanDesiCue) {
       return {
         resolvedLang: isVoiceMode ? 'roman_urdu' : 'roman_desi',
+        detectedVoiceLang: hasRomanHindiLean ? 'hindi' : 'urdu',
         detectedLanguageLabel: 'Hinglish / Urdu-English',
         instruction: `LANGUAGE RULE (MIXED HINGLISH / URDU-ENGLISH — LATIN SCRIPT): Reply in warm, expressive conversational Roman Hindi/Urdu blended naturally with English matching the user's exact vibe and phrasing. Do NOT use romantic pet names.${midSentenceMixNote}`,
       };
     }
     return {
       resolvedLang: 'english',
+      detectedVoiceLang: 'english',
       detectedLanguageLabel: 'English',
       instruction: `LANGUAGE RULE (WARM ENGLISH): Reply in warm, natural, expressive everyday English matching the user's conversational tone. Do NOT use romantic pet names.${midSentenceMixNote}`,
     };
@@ -1220,6 +1242,7 @@ function resolveLanguageGuidance(
     const useRoman = !hasGurmukhi && !hasArabicScript && /[a-zA-Z]/.test(sample) && !isVoiceMode;
     return {
       resolvedLang: 'punjabi',
+      detectedVoiceLang: 'urdu',
       detectedLanguageLabel: 'Punjabi',
       instruction: useGurmukhi
         ? `LANGUAGE RULE (PUNJABI — ਪੰਜਾਬੀ): Reply in natural, sweet, deeply warm Punjabi in Gurmukhi script (ਪੰਜਾਬੀ).${midSentenceMixNote}`
@@ -1232,6 +1255,7 @@ function resolveLanguageGuidance(
   if (effectivePick === 'hindi' || (!effectivePick && (hasDevanagari || hasRomanHindiLean))) {
     return {
       resolvedLang: 'hindi',
+      detectedVoiceLang: 'hindi',
       detectedLanguageLabel: hasEnglishBlendInSample ? 'Hindi-English (Hinglish)' : 'Hindi',
       instruction: `LANGUAGE RULE (HINDI / HINGLISH — हिंदी): Reply in warm, natural, expressive Hindi (Devanagari हिंदी; seamlessly blending everyday English words when the user speaks Hindi-English!). NEVER switch to Urdu Perso-Arabic script mid-reply.${midSentenceMixNote}`,
     };
@@ -1240,6 +1264,7 @@ function resolveLanguageGuidance(
   if (effectivePick === 'roman_urdu' || effectivePick === 'roman_desi') {
     return {
       resolvedLang: 'roman_urdu',
+      detectedVoiceLang: hasRomanHindiLean ? 'hindi' : 'urdu',
       detectedLanguageLabel: 'Hinglish / Urdu-English',
       instruction: `LANGUAGE RULE (ROMAN URDU / HINGLISH / URDU-ENGLISH — LATIN SCRIPT): Reply in warm, expressive conversational Roman Urdu / Hinglish / Urdu-English in clean Latin letters, blending English and Urdu/Hindi naturally just like real everyday speech. NEVER write Urdu script (اردو) or Devanagari.${midSentenceMixNote}`,
     };
@@ -1248,6 +1273,7 @@ function resolveLanguageGuidance(
   if (effectivePick === 'urdu' || (!effectivePick && hasArabicScript)) {
     return {
       resolvedLang: 'urdu',
+      detectedVoiceLang: 'urdu',
       detectedLanguageLabel: hasEnglishBlendInSample ? 'Urdu-English' : 'Urdu',
       instruction: `LANGUAGE RULE (URDU / URDU-ENGLISH — اردو): Reply in natural, expressive spoken Pakistani Urdu (Urdu script; natural Urdu-English blending is welcome when the user mixes English words!). NEVER switch to Devanagari Hindi mid-reply.${midSentenceMixNote}`,
     };
@@ -1256,6 +1282,7 @@ function resolveLanguageGuidance(
   if (!effectivePick && hasRomanDesiCue) {
     return {
       resolvedLang: 'roman_urdu',
+      detectedVoiceLang: hasRomanHindiLean ? 'hindi' : 'urdu',
       detectedLanguageLabel: 'Hinglish / Urdu-English',
       instruction: `LANGUAGE RULE (MIXED HINGLISH / URDU-ENGLISH — LATIN SCRIPT): Reply in natural, flowing, warm Roman Urdu/Hindi naturally blended with English matching the user's exact conversational style. Do NOT switch to Urdu/Devanagari scripts.${midSentenceMixNote}`,
     };
@@ -1264,6 +1291,7 @@ function resolveLanguageGuidance(
   if (effectivePick === 'english' || (!effectivePick && sample.length > 0)) {
     return {
       resolvedLang: 'english',
+      detectedVoiceLang: 'english',
       detectedLanguageLabel: 'English',
       instruction: `LANGUAGE RULE (WARM ENGLISH): Reply in warm, clear, expressive, natural English.${midSentenceMixNote}`,
     };
@@ -1271,6 +1299,7 @@ function resolveLanguageGuidance(
 
   return {
     resolvedLang: 'roman_urdu',
+    detectedVoiceLang: detectReplyLanguage(sample, selectedLanguage),
     detectedLanguageLabel: 'Multilingual',
     instruction: `LANGUAGE RULE (UNIVERSAL MULTILINGUAL): Automatically detect Hindi, Urdu, English, Mixed Hindi-English (Hinglish), Mixed Urdu-English, Punjabi, Uzbek, Malay, or Arabic and reply seamlessly in the user's exact conversational style.${midSentenceMixNote}`,
   };
@@ -1647,6 +1676,8 @@ async function generateZaraTextReplyWithMeta(
     isDistressed?: boolean;
     preferredBrain?: AiBrainEngineId;
     enabledOverride?: Record<string, boolean>;
+    fastVoiceCall?: boolean;
+    maxTotalMs?: number;
   }
 ): Promise<OrchestratedChatResult> {
   return aiOrchestrator.orchestrateTextReply({
@@ -1657,6 +1688,8 @@ async function generateZaraTextReplyWithMeta(
     isDistressed: options?.isDistressed,
     preferredBrain: options?.preferredBrain,
     enabledOverride: options?.enabledOverride,
+    fastVoiceCall: options?.fastVoiceCall,
+    maxTotalMs: options?.maxTotalMs,
   });
 }
 
@@ -2179,6 +2212,8 @@ async function generateZaraAudioWithMeta(
     userText?: string;
     elevenLabsApiKey?: string;
     elevenLabsVoiceId?: string;
+    fastTimeoutMs?: number;
+    skipLiveFallback?: boolean;
   }
 ): Promise<OrchestratedTtsResult> {
   const ttsEngine: TtsEngineId =
@@ -2263,6 +2298,8 @@ async function generateZaraAudioWithMeta(
     elevenLabsVoiceId: isValidElevenLabsVoiceId(options?.elevenLabsVoiceId)
       ? options!.elevenLabsVoiceId!.trim()
       : undefined,
+    fastTimeoutMs: options?.fastTimeoutMs,
+    skipLiveFallback: options?.skipLiveFallback,
   });
 }
 
@@ -2290,9 +2327,10 @@ async function generateZaraAudio(
 async function transcribeUserAudioWithMeta(
   audioBase64: string,
   mimeType: string,
-  languageHint = 'auto'
+  languageHint = 'auto',
+  options?: { fastMode?: boolean }
 ): Promise<OrchestratedSttResult> {
-  return aiOrchestrator.orchestrateTranscription(audioBase64, mimeType, languageHint);
+  return aiOrchestrator.orchestrateTranscription(audioBase64, mimeType, languageHint, options);
 }
 
 async function transcribeUserAudio(
@@ -2578,6 +2616,7 @@ app.post('/api/chat', async (req, res) => {
       assistantId,
       assistantLabel: ASSISTANT_DISPLAY_LABELS[assistantId],
       detectedLanguage: langInfo.detectedLanguageLabel,
+      detectedVoiceLang: langInfo.detectedVoiceLang,
       sources,
       deviceAction: detectedCmd
         ? { action: detectedCmd.action, appId: detectedCmd.appId }
@@ -2633,6 +2672,7 @@ app.post('/api/voice-chat', async (req, res) => {
       hasPendingConfirm = false,
       emotionalVoiceEnabled = true,
       elevenLabsVoiceId = '',
+      skipServerTts = false,
       brainMode,
       ttsEngine,
       enabledAiEngines,
@@ -2682,7 +2722,9 @@ app.post('/api/voice-chat', async (req, res) => {
     }
 
     if (!userTranscription && audioBase64 && typeof audioBase64 === 'string') {
-      sttMeta = await transcribeUserAudioWithMeta(audioBase64, mimeType, language);
+      sttMeta = await transcribeUserAudioWithMeta(audioBase64, mimeType, language, {
+        fastMode: true,
+      });
       userTranscription = (sttMeta.transcript || '').trim();
       const strippedTranscript = userTranscription.replace(/[\s.,!?'"،؟\-:;()\[\]{}]/g, '');
       const isSilenceMarker =
@@ -2959,6 +3001,7 @@ app.post('/api/voice-chat', async (req, res) => {
           isDistressed: detectUserEmotionalDistress(userTranscription).isDistressed,
           preferredBrain: brainMode,
           enabledOverride: enabledAiEngines,
+          fastVoiceCall: true,
         }
       );
       zaraReply = voiceChatResult.text;
@@ -3025,36 +3068,38 @@ app.post('/api/voice-chat', async (req, res) => {
 
     const elevenVoiceCaller = resolveElevenLabsCallerOverride(req, ownerAuth, elevenLabsVoiceId);
 
-    const ttsRes = await generateZaraAudioWithMeta(zaraReply, voiceName, {
-      loveMode: effectiveLove,
-      romanceIntensity: effectiveIntensity,
-      language:
-        langInfo.resolvedLang === 'roman_desi' || langInfo.resolvedLang === 'roman_urdu'
-          ? 'urdu'
-          : langInfo.resolvedLang,
-      isOwnerVerified: verifiedOwner,
-      emotionMode: effectiveEmotion,
-      ttsEngine,
-      emotionalVoiceEnabled: Boolean(emotionalVoiceEnabled),
-      userText: userTranscription,
-      elevenLabsApiKey: elevenVoiceCaller.overrideApiKey,
-      elevenLabsVoiceId: elevenVoiceCaller.overrideVoiceId,
-    });
+    const ttsRes = skipServerTts
+      ? null
+      : await generateZaraAudioWithMeta(zaraReply, voiceName, {
+          loveMode: effectiveLove,
+          romanceIntensity: effectiveIntensity,
+          language: langInfo.detectedVoiceLang,
+          isOwnerVerified: verifiedOwner,
+          emotionMode: effectiveEmotion,
+          ttsEngine,
+          emotionalVoiceEnabled: Boolean(emotionalVoiceEnabled),
+          userText: userTranscription,
+          elevenLabsApiKey: elevenVoiceCaller.overrideApiKey,
+          elevenLabsVoiceId: elevenVoiceCaller.overrideVoiceId,
+          fastTimeoutMs: 7500,
+          skipLiveFallback: true,
+        });
 
     res.json({
       silence: false,
       userTranscription,
       zaraReply,
-      audio: ttsRes.audioBase64,
-      audioMimeType: ttsRes.audioMimeType ?? 'audio/wav',
-      detectedEmotion: ttsRes.detectedEmotion ?? null,
-      emotionalTagApplied: ttsRes.emotionalTagApplied ?? null,
-      ttsProvider: ttsRes.providerUsed,
+      audio: ttsRes?.audioBase64 ?? null,
+      audioMimeType: ttsRes?.audioMimeType ?? 'audio/wav',
+      detectedEmotion: ttsRes?.detectedEmotion ?? null,
+      emotionalTagApplied: ttsRes?.emotionalTagApplied ?? null,
+      ttsProvider: ttsRes?.providerUsed ?? (skipServerTts ? 'client-keystore' : null),
       ownerVerified: verifiedOwner,
       guestSafeLock: !verifiedOwner,
       assistantId,
       assistantLabel: ASSISTANT_DISPLAY_LABELS[assistantId],
       detectedLanguage: langInfo.detectedLanguageLabel,
+      detectedVoiceLang: ttsRes?.detectedLanguage || langInfo.detectedVoiceLang,
       sources,
       deviceAction: detectedCmd
         ? { action: detectedCmd.action, appId: detectedCmd.appId }
@@ -3069,16 +3114,449 @@ app.post('/api/voice-chat', async (req, res) => {
         latencyMs: latencyMeta,
         sttEngineUsed: sttMeta?.sttEngineUsed || 'hunter_stt_beta',
         sttModelUsed: sttMeta?.modelIdUsed || null,
-        ttsEngineUsed: ttsRes.ttsEngineUsed,
-        ttsModelUsed: ttsRes.modelIdUsed,
-        ttsProviderUsed: ttsRes.providerUsed,
-        detectedEmotion: ttsRes.detectedEmotion ?? null,
-        emotionalTagApplied: ttsRes.emotionalTagApplied ?? null,
+        ttsEngineUsed: ttsRes?.ttsEngineUsed ?? null,
+        ttsModelUsed: ttsRes?.modelIdUsed ?? null,
+        ttsProviderUsed: ttsRes?.providerUsed ?? (skipServerTts ? 'client-keystore' : null),
+        detectedEmotion: ttsRes?.detectedEmotion ?? null,
+        emotionalTagApplied: ttsRes?.emotionalTagApplied ?? null,
       },
     });
   } catch (err: any) {
     console.error('Voice chat error:', err);
     res.status(500).json({ error: err?.message || 'Voice processing error' });
+  }
+});
+
+// Low-latency NDJSON Streaming Voice-Chat endpoint (streams transcript -> reply_text -> sentence audio chunks immediately)
+app.post('/api/voice-chat-stream', async (req, res) => {
+  let streamClosed = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      streamClosed = true;
+    }
+  });
+
+  const emitChunk = (obj: Record<string, any>) => {
+    if (streamClosed || res.writableEnded) return;
+    try {
+      res.write(`${JSON.stringify(obj)}\n`);
+    } catch {}
+  };
+
+  try {
+    const ownerAuth = await verifyOwnerRequest(req);
+    const verifiedOwner = ownerAuth.verified;
+
+    const {
+      audioBase64,
+      mimeType = 'audio/wav',
+      language = 'auto',
+      preferredReplyLanguage = '',
+      assistantId: rawAssistantId = 'zara',
+      loveMode = true,
+      affectionLevel = 98,
+      obedienceLevel = 100,
+      romanceIntensity = 'passionate',
+      unfilteredBoldTalk = true,
+      userNickname = 'جان',
+      history = [],
+      spokenText = '',
+      voiceName = 'Zephyr',
+      emotionMode = 'apnapan',
+      imageBase64,
+      visionSource,
+      memoryDigest = '',
+      memoriesList = [],
+      allowClientInterceptFastPath = false,
+      hasPendingConfirm = false,
+      emotionalVoiceEnabled = true,
+      elevenLabsVoiceId = '',
+      skipServerTts = false,
+      brainMode,
+      ttsEngine,
+      enabledAiEngines,
+      moodTransitionNote = '',
+      environmentContext = '',
+    } = req.body || {};
+
+    if (!spokenText?.trim() && (!audioBase64 || typeof audioBase64 !== 'string')) {
+      return res.status(400).json({
+        error: 'No voice audio or spoken text received by the server.',
+        voiceErrorCode: 'empty_audio_payload',
+      });
+    }
+
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const assistantId = normalizeAssistantId(rawAssistantId);
+    const safeNickname = verifiedOwner
+      ? typeof userNickname === 'string' && userNickname.trim()
+        ? userNickname.trim().slice(0, 48)
+        : 'جان'
+      : 'Friend';
+    const baseMemoryDigest =
+      typeof memoryDigest === 'string' ? memoryDigest.slice(0, 4500) : '';
+    const effectiveLove = verifiedOwner && Boolean(loveMode);
+    const effectiveBold = verifiedOwner && Boolean(unfilteredBoldTalk);
+    const effectiveIntensity = effectiveLove ? romanceIntensity : 'calm';
+    const effectiveEmotion = normalizeCompanionEmotion(emotionMode, verifiedOwner);
+    const safeEnvContext =
+      typeof environmentContext === 'string' ? environmentContext.trim().slice(0, 1200) : '';
+
+    const priorTurns: Array<{ role: string; parts: Array<any> }> = [];
+    if (verifiedOwner) {
+      if (Array.isArray(history)) {
+        for (const item of history.slice(-14)) {
+          if (item && item.role && item.parts && item.parts[0]?.text) {
+            priorTurns.push({
+              role: item.role === 'user' ? 'user' : 'model',
+              parts: [{ text: String(item.parts[0].text) }],
+            });
+          }
+        }
+      }
+    } else {
+      priorTurns.push(...sanitizeGuestHistory(history));
+    }
+
+    let userTranscription = spokenText?.trim() || '';
+    let sttMeta: OrchestratedSttResult | null = null;
+
+    if (!userTranscription && audioBase64 && typeof audioBase64 === 'string') {
+      sttMeta = await transcribeUserAudioWithMeta(audioBase64, mimeType, language, {
+        fastMode: true,
+      });
+      userTranscription = (sttMeta.transcript || '').trim();
+      const strippedTranscript = userTranscription.replace(/[\s.,!?'"،؟\-:;()\[\]{}]/g, '');
+      const isSilenceMarker =
+        !userTranscription ||
+        strippedTranscript.length < 2 ||
+        userTranscription.includes('__SILENCE__') ||
+        /^[_*\[\(]*(silence|no[\s_-]*speech|inaudible|background[\s_-]*noise|thanks for watching|amara\.org)[_*\)\]]*\.?$/i.test(
+          userTranscription
+        );
+
+      if (isSilenceMarker) {
+        const isSttDown = sttMeta?.modelIdUsed === 'unavailable';
+        emitChunk({
+          type: 'silence',
+          silence: true,
+          sttUnavailable: isSttDown,
+          voiceErrorCode: isSttDown ? 'stt_unavailable' : 'no_speech_detected',
+          error: isSttDown
+            ? sttMeta?.errorReason || 'Speech recognition failed. Please speak again.'
+            : undefined,
+          message: !isSttDown
+            ? 'No clear speech was detected in the recording.'
+            : undefined,
+          orchestration: sttMeta
+            ? { sttEngineUsed: sttMeta.sttEngineUsed, sttModelUsed: sttMeta.modelIdUsed }
+            : undefined,
+        });
+        res.end();
+        return;
+      }
+    }
+
+    if (!userTranscription) {
+      emitChunk({ type: 'silence', silence: true, sttUnavailable: false, voiceErrorCode: 'no_speech_detected' });
+      res.end();
+      return;
+    }
+
+    if (
+      allowClientInterceptFastPath &&
+      isClientInterceptedVoiceCommand(userTranscription, Boolean(hasPendingConfirm))
+    ) {
+      emitChunk({
+        type: 'done',
+        silence: false,
+        clientInterceptOnly: true,
+        userTranscription,
+        zaraReply: '',
+      });
+      res.end();
+      return;
+    }
+
+    const detectedCmd = detectServerMobileCommand(userTranscription);
+    const detectedMusicCmd = detectedCmd ? null : detectServerMusicCommand(userTranscription);
+    const isUtilityCommand = Boolean(detectedCmd || detectedMusicCmd);
+    const langInfo = resolveLanguageGuidance(
+      language,
+      userTranscription,
+      true,
+      verifiedOwner,
+      preferredReplyLanguage,
+      priorTurns
+    );
+
+    emitChunk({
+      type: 'transcript',
+      userTranscription,
+      detectedLanguage: langInfo.detectedLanguageLabel,
+      detectedVoiceLang: langInfo.detectedVoiceLang,
+      deviceAction: detectedCmd ? { action: detectedCmd.action, appId: detectedCmd.appId } : null,
+      musicAction: detectedMusicCmd || null,
+    });
+
+    if (streamClosed) {
+      res.end();
+      return;
+    }
+
+    let safeMemoryDigest = baseMemoryDigest;
+    if (Array.isArray(memoriesList) && memoriesList.length > 0 && userTranscription) {
+      const tokens: string[] = String(userTranscription)
+        .toLowerCase()
+        .split(/[\s,?.!]+/)
+        .filter((t: string) => t.length >= 3);
+      const matchedVoiceMems = memoriesList
+        .map((m: any) => {
+          const hay = `${m?.title || ''} ${m?.details || ''} ${m?.category || ''}`.toLowerCase();
+          let score = 0;
+          if (hay.includes(userTranscription.toLowerCase())) score += 6;
+          for (const tok of tokens) {
+            if (hay.includes(tok)) score += 2;
+          }
+          return { m, score };
+        })
+        .filter((x: { score: number }) => x.score > 0)
+        .sort((a: { score: number }, b: { score: number }) => b.score - a.score)
+        .slice(0, 6)
+        .map(
+          (x: { m: any }) =>
+            `- [${String(x.m?.category || 'memory').toUpperCase()}] ${String(x.m?.title || 'Memory').slice(0, 80)}: ${String(x.m?.details || '').slice(0, 220)}`
+        );
+      if (matchedVoiceMems.length > 0) {
+        safeMemoryDigest = `${baseMemoryDigest}\n\nVOICE-MATCHED MEMORIES FOR THIS SPOKEN TURN:\n${matchedVoiceMems.join('\n')}`.slice(0, 5200);
+      }
+    }
+
+    const systemInstruction = getZaraSystemPrompt(
+      language,
+      effectiveLove,
+      safeNickname,
+      affectionLevel,
+      obedienceLevel,
+      effectiveIntensity,
+      true,
+      imageBase64 ? visionSource : undefined,
+      effectiveBold,
+      safeMemoryDigest,
+      userTranscription,
+      priorTurns,
+      isUtilityCommand,
+      verifiedOwner,
+      effectiveEmotion,
+      assistantId,
+      preferredReplyLanguage,
+      verifiedOwner && typeof moodTransitionNote === 'string'
+        ? moodTransitionNote.trim().slice(0, 260)
+        : '',
+      safeEnvContext
+    );
+
+    const userTurnParts: Array<any> = [];
+    if (imageBase64 && typeof imageBase64 === 'string') {
+      userTurnParts.push({ inlineData: { mimeType: 'image/jpeg', data: imageBase64 } });
+    }
+    userTurnParts.push({
+      text: detectedCmd
+        ? detectedCmd.action === 'close'
+          ? `${userTranscription}\n[System Note: CLOSED "${detectedCmd.appId}" on mobile. Confirm ${verifiedOwner ? 'warmly' : 'politely'} in 1 short sentence!]`
+          : `${userTranscription}\n[System Note: OPENING "${detectedCmd.appId}" on mobile right now. Confirm ${verifiedOwner ? 'warmly' : 'politely'} in 1 short sentence!]`
+        : userTranscription,
+    });
+
+    let zaraReply = '';
+    let sources: ResearchSourceCitation[] = [];
+    let selectedBrainMeta: any = brainMode || 'auto';
+    let actualBrainMeta = 'maya_mind';
+    let providerMeta = 'gemini';
+    let modelMeta = 'gemini-3.1-flash-lite';
+    let fallbackMeta = false;
+    let latencyMeta = 0;
+
+    if (detectedCmd && !imageBase64) {
+      const lang = langInfo.resolvedLang;
+      zaraReply =
+        detectedCmd.action === 'close'
+          ? lang === 'english'
+            ? `Okay, closing ${detectedCmd.appId} now.`
+            : lang === 'hindi'
+            ? `जी, मैंने ${detectedCmd.appId} बंद कर दिया है।`
+            : `Ji, maine ${detectedCmd.appId} band kar diya hai.`
+          : lang === 'english'
+          ? `Opening ${detectedCmd.appId} right now.`
+          : lang === 'hindi'
+          ? `जी, अभी ${detectedCmd.appId} ओपन कर रही हूँ!`
+          : `Ji, abhi ${detectedCmd.appId} open kar rahi hoon!`;
+      actualBrainMeta = 'instant_utility_fastpath';
+      providerMeta = 'local-fastpath';
+      modelMeta = 'instant-command';
+    } else if (!isUtilityCommand && !imageBase64 && shouldUseLiveWebResearch(assistantId, userTranscription)) {
+      const grounded = await aiOrchestrator.orchestrateGroundedReply({
+        contents: [...priorTurns, { role: 'user', parts: userTurnParts }],
+        systemInstruction,
+        latestUserText: userTranscription,
+        preferredBrain: brainMode,
+      });
+      zaraReply = grounded.text;
+      sources = grounded.sources;
+      actualBrainMeta = grounded.grounded ? 'maya_mind' : 'grounded_fallback';
+      providerMeta = grounded.providerUsed;
+      modelMeta = grounded.modelIdUsed;
+      fallbackMeta = grounded.fallbackTriggered;
+      latencyMeta = grounded.latencyMs;
+    } else {
+      const voiceChatResult = await generateZaraTextReplyWithMeta(
+        [...priorTurns, { role: 'user', parts: userTurnParts }],
+        systemInstruction,
+        effectiveLove,
+        {
+          latestUserText: userTranscription,
+          isUtilityCommand,
+          isDistressed: detectUserEmotionalDistress(userTranscription).isDistressed,
+          preferredBrain: brainMode,
+          enabledOverride: enabledAiEngines,
+          fastVoiceCall: true,
+        }
+      );
+      zaraReply = voiceChatResult.text;
+      selectedBrainMeta = voiceChatResult.selectedBrain;
+      actualBrainMeta = voiceChatResult.actualBrainUsed;
+      providerMeta = voiceChatResult.providerUsed;
+      modelMeta = voiceChatResult.modelIdUsed;
+      fallbackMeta = voiceChatResult.fallbackTriggered;
+      latencyMeta = voiceChatResult.latencyMs;
+    }
+
+    if (!zaraReply) {
+      zaraReply = !verifiedOwner
+        ? langInfo.detectedVoiceLang === 'hindi'
+          ? 'नमस्ते दोस्त! बताइए मैं आपके किस काम में मदद करूँ?'
+          : langInfo.detectedVoiceLang === 'english'
+          ? 'Hello friend! How can I help you right now?'
+          : 'Assalam o Alaikum! Batayein aaj main aapki kya madad karoon?'
+        : pickVariedRomanticFallback(
+            langInfo.resolvedLang,
+            !safeNickname || safeNickname === 'My Love' ? 'میری جان' : safeNickname
+          );
+    }
+
+    if (!verifiedOwner) {
+      zaraReply = enforceGuestSafeOutput(zaraReply);
+    }
+    zaraReply = stripEmotionalAudioTags(zaraReply);
+
+    const detectedVoiceLang = detectReplyLanguage(zaraReply, langInfo.detectedVoiceLang);
+
+    emitChunk({
+      type: 'reply_text',
+      userTranscription,
+      zaraReply,
+      ownerVerified: verifiedOwner,
+      guestSafeLock: !verifiedOwner,
+      assistantId,
+      assistantLabel: ASSISTANT_DISPLAY_LABELS[assistantId],
+      detectedLanguage: langInfo.detectedLanguageLabel,
+      detectedVoiceLang,
+      sources,
+      deviceAction: detectedCmd ? { action: detectedCmd.action, appId: detectedCmd.appId } : null,
+      musicAction: detectedMusicCmd || null,
+      orchestration: {
+        selectedBrain: selectedBrainMeta,
+        actualBrainUsed: actualBrainMeta,
+        providerUsed: providerMeta,
+        modelIdUsed: modelMeta,
+        fallbackTriggered: fallbackMeta,
+        latencyMs: latencyMeta,
+        sttEngineUsed: sttMeta?.sttEngineUsed || 'hunter_stt_beta',
+        sttModelUsed: sttMeta?.modelIdUsed || null,
+      },
+    });
+
+    if (streamClosed) {
+      res.end();
+      return;
+    }
+
+    let firstTtsProvider: string | null = skipServerTts ? 'client-keystore' : null;
+    let firstTtsModel: string | null = null;
+    let firstEmotion: string | null = null;
+
+    if (!skipServerTts) {
+      const elevenVoiceCaller = resolveElevenLabsCallerOverride(req, ownerAuth, elevenLabsVoiceId);
+      const segments = aiOrchestrator.splitTextForStreamingTts(zaraReply, 140);
+      const totalChunks = segments.length;
+
+      // Launch chunk 0 immediately and kick off chunk 1 synthesis in parallel so sentence 2 is ready right after sentence 1 finishes!
+      const chunkPromises = segments.map((segText) =>
+        generateZaraAudioWithMeta(segText, voiceName, {
+          loveMode: effectiveLove,
+          romanceIntensity: effectiveIntensity,
+          language: detectedVoiceLang,
+          isOwnerVerified: verifiedOwner,
+          emotionMode: effectiveEmotion,
+          ttsEngine,
+          emotionalVoiceEnabled: Boolean(emotionalVoiceEnabled),
+          userText: userTranscription,
+          elevenLabsApiKey: elevenVoiceCaller.overrideApiKey,
+          elevenLabsVoiceId: elevenVoiceCaller.overrideVoiceId,
+          fastTimeoutMs: 7500,
+          skipLiveFallback: true,
+        })
+      );
+
+      for (let i = 0; i < chunkPromises.length; i++) {
+        if (streamClosed) break;
+        const ttsRes = await chunkPromises[i];
+        if (i === 0) {
+          firstTtsProvider = ttsRes.providerUsed;
+          firstTtsModel = ttsRes.modelIdUsed;
+          firstEmotion = ttsRes.detectedEmotion ?? null;
+        }
+        emitChunk({
+          type: 'audio_chunk',
+          index: i,
+          total: totalChunks,
+          text: segments[i],
+          audio: ttsRes.audioBase64,
+          audioMimeType: ttsRes.audioMimeType ?? 'audio/wav',
+          ttsProvider: ttsRes.providerUsed,
+          ttsModelUsed: ttsRes.modelIdUsed,
+          detectedEmotion: ttsRes.detectedEmotion ?? null,
+          emotionalTagApplied: ttsRes.emotionalTagApplied ?? null,
+          detectedVoiceLang: ttsRes.detectedLanguage || detectedVoiceLang,
+        });
+      }
+    }
+
+    emitChunk({
+      type: 'done',
+      silence: false,
+      userTranscription,
+      zaraReply,
+      ownerVerified: verifiedOwner,
+      detectedLanguage: langInfo.detectedLanguageLabel,
+      detectedVoiceLang,
+      ttsProvider: firstTtsProvider,
+      ttsModelUsed: firstTtsModel,
+      detectedEmotion: firstEmotion,
+    });
+    res.end();
+  } catch (err: any) {
+    console.error('Voice chat stream error:', err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: err?.message || 'Voice streaming error' });
+    } else {
+      emitChunk({ type: 'error', error: err?.message || 'Voice streaming error' });
+      res.end();
+    }
   }
 });
 
@@ -3149,6 +3627,7 @@ app.post('/api/tts', async (req, res) => {
         detectedEmotion: ttsRes.detectedEmotion ?? null,
         emotionalTagApplied: ttsRes.emotionalTagApplied ?? null,
         detectedLanguage: ttsRes.detectedLanguage ?? null,
+        detectedVoiceLang: ttsRes.detectedLanguage ?? null,
         customVoiceActive: Boolean(customVoiceRegistry.getActiveVoiceId()),
         latencyMs: ttsRes.latencyMs,
       });
@@ -3164,6 +3643,7 @@ app.post('/api/tts', async (req, res) => {
       detectedEmotion: ttsRes.detectedEmotion ?? null,
       emotionalTagApplied: null,
       detectedLanguage: ttsRes.detectedLanguage ?? null,
+      detectedVoiceLang: ttsRes.detectedLanguage ?? null,
       customVoiceActive: Boolean(customVoiceRegistry.getActiveVoiceId()),
     });
   } catch {
@@ -6567,37 +7047,47 @@ function attachLiveCallWebSocket(server: http.Server) {
           );
 
           const liveListeningRule =
-            `\n\n[PATIENT FULL-SENTENCE LISTENING & LANGUAGE LOCK RULE]:
+            effectiveLiveLang === 'auto'
+              ? `\n\n[PATIENT FULL-SENTENCE LISTENING & AUTOMATIC LANGUAGE SWITCHING RULE]:
 1. NEVER interrupt or talk over the user during mid-sentence pauses or thinking breaths! Wait patiently until the user finishes their complete thought.
-2. STRICT LANGUAGE LOCK: Match the user's spoken language (${effectiveLiveLang === 'auto' ? 'Hindi, Urdu, Roman Urdu/Hinglish, Punjabi, or English' : effectiveLiveLang}) and STAY STRICTLY in that exact language across the entire call. If the user speaks Hindi, reply ONLY in clear Hindi (never switch to Urdu/Arabic/English). If the user speaks English, reply ONLY in English. Only switch if the user explicitly asks you to switch or translate.
-3. UNCLEAR AUDIO HANDLING: Only if audio is genuinely garbled static/noise, briefly ask in the user's current language ("Sorry, awaaz clear nahi aayi, dobara bolenge?" or in English "Sorry, could you repeat that?") instead of guessing unrelated topics.`;
+2. AUTOMATIC LANGUAGE DETECTION & SEAMLESS SWITCHING: Detect the user's spoken language automatically on EVERY SINGLE TURN (Hindi, Pakistani Urdu, English, Mixed Hindi-English / Hinglish, or Mixed Urdu-English).
+   - If the user speaks Hindi, reply in warm natural Hindi.
+   - If the user speaks Urdu, reply in warm natural Pakistani Urdu.
+   - If the user speaks English, reply in warm natural English.
+   - If the user switches languages mid-call (e.g. Urdu -> English -> Hindi), IMMEDIATELY switch your reply language to match their latest turn without asking them to repeat or select a language!
+3. UNCLEAR AUDIO HANDLING: Only if audio is genuinely garbled static/noise, briefly ask in the user's current language ("Sorry, awaaz clear nahi aayi, dobara bolenge?" or "Sorry, could you repeat that?") instead of guessing unrelated topics.`
+              : `\n\n[PATIENT FULL-SENTENCE LISTENING & LANGUAGE MATCH RULE]:
+1. NEVER interrupt or talk over the user during mid-sentence pauses or thinking breaths! Wait patiently until the user finishes their complete thought.
+2. LANGUAGE MATCH: Match the user's spoken language (${effectiveLiveLang}) consistently, while also switching naturally if the user switches languages or asks to translate.
+3. UNCLEAR AUDIO HANDLING: Only if audio is genuinely garbled static/noise, briefly ask in the user's current language ("Sorry, awaaz clear nahi aayi, dobara bolenge?" or "Sorry, could you repeat that?").`;
 
           try {
-            const session = await ai.live.connect({
-              model: 'gemini-3.8-live',
-              config: {
-                responseModalities: [Modality.AUDIO],
-                realtimeInputConfig: {
-                  automaticActivityDetection: {
-                    disabled: false,
-                    startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
-                    endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
-                    silenceDurationMs: 1450,
-                    prefixPaddingMs: 350,
+            const session = await withTimeout(
+              ai.live.connect({
+                model: 'gemini-3.8-live',
+                config: {
+                  responseModalities: [Modality.AUDIO],
+                  realtimeInputConfig: {
+                    automaticActivityDetection: {
+                      disabled: false,
+                      startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
+                      endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
+                      silenceDurationMs: 1200,
+                      prefixPaddingMs: 300,
+                    },
+                  },
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName: chosenVoice },
+                    },
+                  },
+                  inputAudioTranscription: {},
+                  outputAudioTranscription: {},
+                  systemInstruction: {
+                    parts: [{ text: `${systemText}${liveListeningRule}` }],
                   },
                 },
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: chosenVoice },
-                  },
-                },
-                inputAudioTranscription: {},
-                outputAudioTranscription: {},
-                systemInstruction: {
-                  parts: [{ text: `${systemText}${liveListeningRule}` }],
-                },
-              },
-              callbacks: {
+                callbacks: {
                 onopen: () => {},
                 onmessage: (() => {
                   let turnInputBuffer = '';
@@ -6671,7 +7161,10 @@ function attachLiveCallWebSocket(server: http.Server) {
                   }
                 },
               },
-            });
+            }),
+              6000,
+              'gemini-live-connect'
+            );
 
             if (isClosed) {
               session.close();

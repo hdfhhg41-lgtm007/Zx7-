@@ -1015,7 +1015,7 @@ export const MobileControlModal: React.FC<MobileControlModalProps> = ({
                         urdu: 'خبردار! چارجنگ کے دوران بیٹری کا درجہ حرارت 40 ڈگری سے بڑھ گیا ہے، براہ کرم چارجر اتار دیں!',
                       });
                       setStatusNote(msg);
-                      audioService.speakText(msg, { language: language === 'auto' ? 'urdu' : language });
+                      audioService.speakText(msg, { language });
                     }
                   }}
                   className="min-h-[44px] w-full py-2.5 px-4 rounded-2xl bg-rose-950/90 hover:bg-rose-900 border border-rose-500/45 text-rose-200 font-extrabold text-xs flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"

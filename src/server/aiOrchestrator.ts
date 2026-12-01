@@ -979,7 +979,8 @@ export class ZaraAiOrchestrator {
     thinkingLevel: ThinkingLevel,
     contents: Array<{ role: string; parts: Array<any> }>,
     directive: string,
-    primaryTimeoutMs: number
+    primaryTimeoutMs: number,
+    fastMode = false
   ): Promise<{ text: string; providerUsed: string; modelIdUsed: string }> {
     if (this.isEngineHealthy('gemini-4-hydrogen')) {
       try {
@@ -988,7 +989,7 @@ export class ZaraAiOrchestrator {
           thinkingLevel,
           contents,
           directive,
-          Math.min(primaryTimeoutMs, 4200)
+          Math.min(primaryTimeoutMs, fastMode ? 3500 : 4200)
         );
         if (text) {
           return { text, providerUsed: 'gemini', modelIdUsed: 'gemini-4-hydrogen' };
@@ -998,11 +999,12 @@ export class ZaraAiOrchestrator {
       }
     }
 
+    const fbTimeoutMs = fastMode ? 7000 : 12000;
     // Automatic resilient fallback to gemini-3.1-flash-lite -> gemini-3.8-flash under the same profile persona
     for (const fbModel of ['gemini-3.1-flash-lite', 'gemini-3.8-flash'] as const) {
       if (!this.isEngineHealthy(fbModel)) continue;
       try {
-        const text = await this.callGeminiEngine(fbModel, null, contents, directive, 12000);
+        const text = await this.callGeminiEngine(fbModel, null, contents, directive, fbTimeoutMs);
         if (text) {
           return { text, providerUsed: 'gemini', modelIdUsed: fbModel };
         }
@@ -1011,16 +1013,18 @@ export class ZaraAiOrchestrator {
       }
     }
 
-    // Final last-chance attempt ignoring transient short cooldowns
-    for (const lastModel of ['gemini-3.1-flash-lite', 'gemini-3.8-flash'] as const) {
-      try {
-        const text = await this.callGeminiEngine(lastModel, null, contents, directive, 12000);
-        if (text) {
-          this.modelCooldownUntil.delete(lastModel);
-          return { text, providerUsed: 'gemini', modelIdUsed: lastModel };
+    if (!fastMode) {
+      // Final last-chance attempt ignoring transient short cooldowns (skipped in fastVoiceCall to prevent multi-hop stalls)
+      for (const lastModel of ['gemini-3.1-flash-lite', 'gemini-3.8-flash'] as const) {
+        try {
+          const text = await this.callGeminiEngine(lastModel, null, contents, directive, 9000);
+          if (text) {
+            this.modelCooldownUntil.delete(lastModel);
+            return { text, providerUsed: 'gemini', modelIdUsed: lastModel };
+          }
+        } catch (err: any) {
+          this.recordEngineError(brainId, lastModel, err);
         }
-      } catch (err: any) {
-        this.recordEngineError(brainId, lastModel, err);
       }
     }
 
@@ -1030,7 +1034,8 @@ export class ZaraAiOrchestrator {
   private async executeSingleBrain(
     brainId: AllAiSystemId,
     contents: Array<{ role: string; parts: Array<any> }>,
-    systemInstruction: string
+    systemInstruction: string,
+    fastMode = false
   ): Promise<{ text: string; providerUsed: string; modelIdUsed: string }> {
     const keys = this.getProviderKeys();
     const hasImage = contents.some(
@@ -1049,7 +1054,7 @@ export class ZaraAiOrchestrator {
             contents,
             systemInstruction,
             true,
-            11000
+            fastMode ? 7500 : 11000
           );
           return { text, providerUsed: 'dimaag', modelIdUsed: modelId };
         }
@@ -1059,7 +1064,8 @@ export class ZaraAiOrchestrator {
           ThinkingLevel.MEDIUM,
           contents,
           deepDirective,
-          7000
+          7000,
+          fastMode
         );
       }
 
@@ -1074,7 +1080,7 @@ export class ZaraAiOrchestrator {
             contents,
             systemInstruction,
             true,
-            9500
+            fastMode ? 7500 : 9500
           );
           return { text, providerUsed: 'maya', modelIdUsed: modelId };
         }
@@ -1084,7 +1090,8 @@ export class ZaraAiOrchestrator {
           ThinkingLevel.MEDIUM,
           contents,
           plannerDirective,
-          7000
+          7000,
+          fastMode
         );
       }
 
@@ -1095,7 +1102,8 @@ export class ZaraAiOrchestrator {
           ThinkingLevel.LOW,
           contents,
           eqDirective,
-          6000
+          6000,
+          fastMode
         );
       }
 
@@ -1116,7 +1124,7 @@ export class ZaraAiOrchestrator {
           contents,
           systemInstruction,
           true,
-          11000
+          fastMode ? 7500 : 11000
         );
         return { text, providerUsed: 'openai', modelIdUsed: modelId };
       }
@@ -1137,7 +1145,7 @@ export class ZaraAiOrchestrator {
           contents,
           systemInstruction,
           false,
-          9000
+          fastMode ? 6500 : 9000
         );
         return { text, providerUsed: 'groq', modelIdUsed: modelId };
       }
@@ -1154,7 +1162,7 @@ export class ZaraAiOrchestrator {
               contents,
               `${systemInstruction}\n[Brain Profile: Tez Dimaag — Sharp, clear, rapid high-intelligence response.]`,
               false,
-              7000
+              fastMode ? 5500 : 7000
             );
             if (groqText) {
               return { text: groqText, providerUsed: 'groq', modelIdUsed: groqModel };
@@ -1169,7 +1177,8 @@ export class ZaraAiOrchestrator {
           ThinkingLevel.LOW,
           contents,
           tezDirective,
-          6000
+          6000,
+          fastMode
         );
       }
 
@@ -1179,7 +1188,8 @@ export class ZaraAiOrchestrator {
           ThinkingLevel.LOW,
           contents,
           systemInstruction,
-          6000
+          6000,
+          fastMode
         );
       }
 
@@ -1189,7 +1199,13 @@ export class ZaraAiOrchestrator {
         const pool = healthySwift.length > 0 ? healthySwift : swiftModels;
         for (const swiftModel of pool) {
           try {
-            const text = await this.callGeminiEngine(swiftModel, null, contents, systemInstruction, 14000);
+            const text = await this.callGeminiEngine(
+              swiftModel,
+              null,
+              contents,
+              systemInstruction,
+              fastMode ? 7500 : 14000
+            );
             if (text) {
               this.modelCooldownUntil.delete(swiftModel);
               return { text, providerUsed: 'gemini', modelIdUsed: swiftModel };
@@ -1215,8 +1231,12 @@ export class ZaraAiOrchestrator {
     preferredBrain?: AiBrainEngineId;
     enabledOverride?: Record<string, boolean>;
     tierPlan?: 'standard' | 'pro';
+    fastVoiceCall?: boolean;
+    maxTotalMs?: number;
   }): Promise<OrchestratedChatResult> {
     const startMs = Date.now();
+    const fastVoice = Boolean(params.fastVoiceCall);
+    const maxBudgetMs = params.maxTotalMs ?? (fastVoice ? 11500 : 28000);
     const chosenMode = params.preferredBrain || this.config.primaryBrainMode || 'auto';
     const enabledMap = {
       ...this.config.enabledEngines,
@@ -1229,7 +1249,23 @@ export class ZaraAiOrchestrator {
       Boolean(params.isDistressed)
     );
 
-    if (params.tierPlan === 'pro' && chosenMode === 'auto') {
+    if (fastVoice && chosenMode === 'auto') {
+      // Prioritize low-latency conversational engines for voice calls first
+      const fastOrder: AllAiSystemId[] = [
+        'normal_swift_mode',
+        'maya_mind',
+        'tez_dimaag',
+        ...autoOrder,
+      ];
+      const seen = new Set<AllAiSystemId>();
+      autoOrder.length = 0;
+      for (const id of fastOrder) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          autoOrder.push(id);
+        }
+      }
+    } else if (params.tierPlan === 'pro' && chosenMode === 'auto') {
       // Prioritize deep agentic reasoning first for Pro users on non-utility queries
       if (!params.isUtilityCommand && autoOrder[0] !== 'maya_agentic_plan') {
         const idx = autoOrder.indexOf('maya_agentic_plan');
@@ -1269,8 +1305,12 @@ export class ZaraAiOrchestrator {
     ];
 
     let skipGeminiHydrogenInTurn = false;
+    const maxAttempts = fastVoice ? Math.min(orderedPool.length, 3) : orderedPool.length;
 
-    for (let idx = 0; idx < orderedPool.length; idx++) {
+    for (let idx = 0; idx < maxAttempts; idx++) {
+      if (Date.now() - startMs >= maxBudgetMs) {
+        break;
+      }
       const candidateId = orderedPool[idx];
       if (skipGeminiHydrogenInTurn && usesGeminiHydrogen(candidateId)) {
         continue;
@@ -1280,7 +1320,8 @@ export class ZaraAiOrchestrator {
         const result = await this.executeSingleBrain(
           candidateId,
           params.contents,
-          params.systemInstruction
+          params.systemInstruction,
+          fastVoice
         );
         if (result.text) {
           const latencyMs = Date.now() - t0;
@@ -1456,9 +1497,11 @@ export class ZaraAiOrchestrator {
   public async orchestrateTranscription(
     audioBase64: string,
     mimeType = 'audio/wav',
-    languageHint = 'auto'
+    languageHint = 'auto',
+    options?: { fastMode?: boolean }
   ): Promise<OrchestratedSttResult> {
     const t0 = Date.now();
+    const fastMode = Boolean(options?.fastMode);
     if (!audioBase64) {
       return {
         transcript: '',
@@ -1653,15 +1696,21 @@ export class ZaraAiOrchestrator {
         }
       };
 
-      const candidates = [
-        { model: 'gemini-3.5-transcribe', timeoutMs: 10000 },
-        { model: 'gemini-4-hydrogen', timeoutMs: 11000 },
-        { model: 'gemini-3.1-flash-lite', timeoutMs: 12000 },
-      ];
+      const candidates = fastMode
+        ? [
+            { model: 'gemini-3.5-transcribe', timeoutMs: 6500 },
+            { model: 'gemini-3.1-flash-lite', timeoutMs: 6000 },
+          ]
+        : [
+            { model: 'gemini-3.5-transcribe', timeoutMs: 8500 },
+            { model: 'gemini-4-hydrogen', timeoutMs: 9000 },
+            { model: 'gemini-3.1-flash-lite', timeoutMs: 9500 },
+          ];
       const healthyCandidates = candidates.filter((c) => this.isEngineHealthy(`stt:${c.model}`));
       const pool = healthyCandidates.length > 0 ? healthyCandidates : candidates;
 
       for (const item of pool) {
+        if (fastMode && Date.now() - t0 > 10500) break;
         try {
           const resStt = await callSingleGeminiStt(item.model, item.timeoutMs);
           const latencyMs = Date.now() - t0;
@@ -1793,6 +1842,37 @@ export class ZaraAiOrchestrator {
     return chunkText;
   }
 
+  public splitTextForStreamingTts(rawText: string, firstChunkMaxChars = 140): string[] {
+    const clean = stripEmotionalAudioTags(this.stripVocalBurstTags(rawText || '')).trim();
+    if (!clean) return [];
+    if (clean.length <= firstChunkMaxChars) return [clean];
+
+    const sentences = (clean.match(/[^.!?।\n۔]+[.!?।\n۔]*/g) || [clean])
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (sentences.length <= 1) {
+      return this.splitTextIntoTtsChunks(clean, firstChunkMaxChars);
+    }
+
+    const first = sentences[0];
+    if (first.length <= firstChunkMaxChars + 40) {
+      const rest = sentences.slice(1).join(' ').trim();
+      if (!rest) return [first];
+      if (rest.length <= 420) return [first, rest];
+      return [first, ...this.splitTextIntoTtsChunks(rest, 420)];
+    }
+
+    const clauseMatch = clean.slice(0, firstChunkMaxChars + 20).match(/^(.{25,}?[,;،:])\s+(.+)$/);
+    if (clauseMatch) {
+      const head = clauseMatch[1].trim();
+      const tail = clean.slice(clauseMatch[1].length).trim();
+      if (tail) {
+        return [head, ...this.splitTextIntoTtsChunks(tail, 420)];
+      }
+    }
+    return this.splitTextIntoTtsChunks(clean, 360);
+  }
+
   private async synthesizeSingleChunk(
     chunkText: string,
     voiceName: string,
@@ -1805,22 +1885,24 @@ export class ZaraAiOrchestrator {
       customVoiceId?: string | null;
       languageCode?: string;
       vocalBurstOverride?: string | null;
+      fastTimeoutMs?: number;
     }
   ): Promise<{ pcm: Buffer; sampleRate: number; modelId: string; provider: string; fallbackUsed: boolean } | null> {
     if (!this.ai || !chunkText) return null;
 
     const customVoiceId = options?.customVoiceId?.trim() || null;
+    const baseTimeout = options?.fastTimeoutMs;
     const flashExpressive = {
       model: 'gemini-3.8-flash-tts',
       supportsStyleMetadata: true,
       supportsVocalBursts: true,
-      timeoutMs: 11000,
+      timeoutMs: baseTimeout ? Math.min(8500, baseTimeout) : 10000,
     };
     const flashLite = {
       model: 'gemini-3.8-flash-lite-tts',
       supportsStyleMetadata: true,
       supportsVocalBursts: false,
-      timeoutMs: 10000,
+      timeoutMs: baseTimeout ? Math.min(7500, baseTimeout) : 9000,
     };
 
     const ultraChain = preferExpressive ? [flashExpressive, flashLite] : [flashLite, flashExpressive];
@@ -2289,6 +2371,8 @@ export class ZaraAiOrchestrator {
     language?: string;
     elevenLabsApiKey?: string;
     elevenLabsVoiceId?: string;
+    fastTimeoutMs?: number;
+    skipLiveFallback?: boolean;
   }): Promise<OrchestratedTtsResult> {
     const t0 = Date.now();
     const requestedEngine: TtsEngineId =
@@ -2420,7 +2504,7 @@ export class ZaraAiOrchestrator {
         ttsEngine,
         overrideApiKey: params.elevenLabsApiKey,
         overrideVoiceId: params.elevenLabsVoiceId,
-        timeoutMs: 9000,
+        timeoutMs: params.fastTimeoutMs ? Math.min(7000, params.fastTimeoutMs) : 8500,
       });
       if (elevenRes.ok && elevenRes.audioBase64 && elevenRes.audioMimeType) {
         this.putTtsAudioCache(
@@ -2557,28 +2641,30 @@ export class ZaraAiOrchestrator {
         }
       }
 
-      // 5. Final Gemini Live Female Speech Fallback
-      const liveWav = await this.generateZaraAudioViaLive(
-        baseCleanText,
-        safeVoiceName,
-        params.effectiveLove
-      );
-      if (liveWav) {
-        this.putTtsAudioCache(fullCacheKey, this.packCachedAudio(liveWav, 'audio/wav'));
-        const latencyMs = Date.now() - t0;
-        this.recordEngineSuccess(ttsEngine, latencyMs, true);
-        return {
-          audioBase64: liveWav,
-          audioMimeType: 'audio/wav',
-          ttsEngineUsed: ttsEngine,
-          providerUsed: 'gemini-live',
-          modelIdUsed: 'gemini-3.8-live',
-          fallbackTriggered: true,
-          latencyMs,
-          detectedEmotion,
-          emotionalTagApplied: null,
-          detectedLanguage,
-        };
+      // 5. Final Gemini Live Female Speech Fallback (skipped when low-latency caller requests fast turn)
+      if (!params.skipLiveFallback && Date.now() - t0 < 12000) {
+        const liveWav = await this.generateZaraAudioViaLive(
+          baseCleanText,
+          safeVoiceName,
+          params.effectiveLove
+        );
+        if (liveWav) {
+          this.putTtsAudioCache(fullCacheKey, this.packCachedAudio(liveWav, 'audio/wav'));
+          const latencyMs = Date.now() - t0;
+          this.recordEngineSuccess(ttsEngine, latencyMs, true);
+          return {
+            audioBase64: liveWav,
+            audioMimeType: 'audio/wav',
+            ttsEngineUsed: ttsEngine,
+            providerUsed: 'gemini-live',
+            modelIdUsed: 'gemini-3.8-live',
+            fallbackTriggered: true,
+            latencyMs,
+            detectedEmotion,
+            emotionalTagApplied: null,
+            detectedLanguage,
+          };
+        }
       }
 
       // 6. Client Android TextToSpeech / Offline Female Fallback

@@ -12,7 +12,7 @@ import {
   getOwnerIdTokenOrNull,
 } from './ownerAuthService';
 import { isAppOnline, runOfflineZaraBrain } from './offlineBrainService';
-import { resolveNativeWsUrl } from './nativeApiBridge';
+import { resolveNativeWsUrl, testBackendServerConnection } from './nativeApiBridge';
 import { ChatMessage, Language, PersonalityConfig, normalizeToFemaleVoiceName } from '../types';
 
 const WORKLET_CODE = `
@@ -525,6 +525,8 @@ export class LivePhoneCallController {
   private audioOnly = false;
   private liveSetupReady = false;
   private useFallbackMode = false;
+  private isVerifyingFallback = false;
+  private hasFailedConnection = false;
   private isFallbackBusy = false;
   private fallbackTurnToken = 0;
   private fallbackAbortController: AbortController | null = null;
@@ -591,6 +593,8 @@ export class LivePhoneCallController {
     this.isRunning = true;
     this.liveSetupReady = false;
     this.useFallbackMode = false;
+    this.isVerifyingFallback = false;
+    this.hasFailedConnection = false;
     this.cb.onStatusChange('connecting');
     audioService.unlock();
     try {
@@ -748,8 +752,29 @@ export class LivePhoneCallController {
     }
   }
 
+  private failCallConnection(message: string) {
+    if (!this.isRunning || this.hasFailedConnection) return;
+    this.hasFailedConnection = true;
+    this.liveSetupReady = false;
+    this.useFallbackMode = false;
+    this.isVerifyingFallback = false;
+    try {
+      this.ws?.close();
+    } catch {}
+    this.ws = null;
+    this.cb.onStatusChange('error');
+    this.cb.onError(message);
+  }
+
   private connectLiveWebSocket() {
-    if (!this.isRunning) return;
+    if (!this.isRunning || this.hasFailedConnection) return;
+
+    if (!isAppOnline()) {
+      this.failCallConnection(
+        'No internet connection — connect to Wi-Fi or mobile data and tap Retry.'
+      );
+      return;
+    }
 
     const wsUrl = resolveNativeWsUrl('/api/live-call');
 
@@ -758,10 +783,10 @@ export class LivePhoneCallController {
       this.ws = ws;
 
       const connectTimeout = window.setTimeout(() => {
-        if (this.isRunning && !this.useFallbackMode && !this.liveSetupReady) {
-          this.switchToSteadyFallback(true);
+        if (this.isRunning && !this.useFallbackMode && !this.liveSetupReady && !this.hasFailedConnection) {
+          void this.verifyAndSwitchToFallback(true);
         }
-      }, 1500);
+      }, 3800);
 
       ws.onopen = async () => {
         if (!this.isRunning) {
@@ -866,60 +891,103 @@ export class LivePhoneCallController {
 
           if (data.type === 'live_unavailable' || data.type === 'live_closed' || data.type === 'error') {
             window.clearTimeout(connectTimeout);
-            this.switchToSteadyFallback(true);
+            void this.verifyAndSwitchToFallback(true);
           }
         } catch {}
       };
 
       ws.onerror = () => {
         window.clearTimeout(connectTimeout);
-        this.switchToSteadyFallback(true);
+        void this.verifyAndSwitchToFallback(true);
       };
 
       ws.onclose = () => {
         window.clearTimeout(connectTimeout);
-        if (this.isRunning && !this.useFallbackMode) {
-          this.switchToSteadyFallback(true);
+        if (this.isRunning && !this.useFallbackMode && !this.hasFailedConnection) {
+          void this.verifyAndSwitchToFallback(true);
         }
       };
     } catch {
-      this.switchToSteadyFallback(true);
+      void this.verifyAndSwitchToFallback(true);
     }
   }
 
-  private switchToSteadyFallback(playGreeting = false) {
-    if (!this.isRunning || this.useFallbackMode) return;
-    this.useFallbackMode = true;
+  private async verifyAndSwitchToFallback(playGreeting = false) {
+    if (!this.isRunning || this.useFallbackMode || this.isVerifyingFallback || this.hasFailedConnection) {
+      return;
+    }
+    this.isVerifyingFallback = true;
     this.liveSetupReady = false;
     try {
       this.ws?.close();
     } catch {}
     this.ws = null;
-    this.cb.onStatusChange('fallback_connected');
-    audioService.playChime('call_connect');
-    if (playGreeting && !this.liveZaraTurnText) {
-      const greetingText =
-        this.language === 'english'
-          ? 'Live mode is ON. Speak anytime, I am listening patiently.'
-          : this.language === 'hindi'
-          ? 'लाइव कॉल कनेक्ट हो गई है, आप आराम से बोलें मैं पूरी बात सुन रही हूँ।'
-          : this.language === 'punjabi'
-          ? 'ਲਾਈਵ ਕਾਲ ਕਨੈਕਟ ਹੋ ਗਈ ਏ, ਤੁਸੀਂ ਆਰਾਮ ਨਾਲ ਬੋਲੋ ਮੈਂ ਪੂਰੀ ਗੱਲ ਸੁਣ ਰਹੀ ਹਾਂ।'
-          : this.language === 'roman_urdu'
-          ? 'Live call connect ho gayi hai, aap aaram se bolein main poori baat sun rahi hoon.'
-          : this.language === 'urdu'
-          ? 'السلام علیکم! لائیو کال کنیکٹ ہو گئی ہے، آپ آرام سے بات کریں میں پوری بات سن رہی ہوں۔'
-          : 'Live call connect ho gayi hai, aap apni pasand ki zubaan mein aaram se baat karein, main sun rahi hoon.';
-      this.cb.onZaraTranscript(greetingText, true);
-      const snap = getOwnerAuthSnapshot();
-      audioService.speakText(greetingText, {
-        language: this.language,
-        rate: this.config.voiceSpeed,
-        voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
-        emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
-        loveMode: snap.isOwnerVerified ? this.config.loveMode : false,
-        emotionMode: snap.isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
-      }).catch(() => {});
+
+    if (!isAppOnline()) {
+      this.failCallConnection(
+        'No internet connection — live call could not connect. Check Wi-Fi/mobile data and tap Retry.'
+      );
+      return;
+    }
+
+    try {
+      const diag = await Promise.race([
+        testBackendServerConnection(),
+        new Promise<{ ok: false; message: string }>((resolve) =>
+          window.setTimeout(
+            () =>
+              resolve({
+                ok: false,
+                message: 'Live call server connection timed out — check internet or server URL.',
+              }),
+            4500
+          )
+        ),
+      ]);
+
+      if (!this.isRunning || this.hasFailedConnection) return;
+
+      if (!diag.ok) {
+        this.failCallConnection(
+          diag.message || 'Cannot connect live call to Aaira server right now.'
+        );
+        return;
+      }
+
+      this.isVerifyingFallback = false;
+      this.useFallbackMode = true;
+      this.cb.onStatusChange('fallback_connected');
+      audioService.playChime('call_connect');
+      if (playGreeting && !this.liveZaraTurnText) {
+        const greetingText =
+          this.language === 'english'
+            ? 'Voice call connected. Speak anytime, I am listening.'
+            : this.language === 'hindi'
+            ? 'वॉइस कॉल कनेक्ट हो गई है, आप आराम से बोलें मैं सुन रही हूँ।'
+            : this.language === 'punjabi'
+            ? 'ਵੌਇਸ ਕਾਲ ਕਨੈਕਟ ਹੋ ਗਈ ਏ, ਤੁਸੀਂ ਆਰਾਮ ਨਾਲ ਬੋਲੋ ਮੈਂ ਸੁਣ ਰਹੀ ਹਾਂ।'
+            : this.language === 'roman_urdu'
+            ? 'Voice call connect ho gayi hai, aap aaram se bolein main sun rahi hoon.'
+            : this.language === 'urdu'
+            ? 'السلام علیکم! وائس کال کنیکٹ ہو گئی ہے، آپ آرام سے بات کریں میں سن رہی ہوں۔'
+            : 'Voice call connected — speak in Hindi, Urdu or English anytime, I am listening.';
+        this.cb.onZaraTranscript(greetingText, true);
+        const snap = getOwnerAuthSnapshot();
+        audioService
+          .speakText(greetingText, {
+            language: this.language,
+            rate: this.config.voiceSpeed,
+            voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
+            emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
+            loveMode: snap.isOwnerVerified ? this.config.loveMode : false,
+            emotionMode: snap.isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
+          })
+          .catch(() => {});
+      }
+    } catch {
+      this.failCallConnection('Could not establish live call connection.');
+    } finally {
+      this.isVerifyingFallback = false;
     }
   }
 
@@ -1020,7 +1088,7 @@ export class LivePhoneCallController {
   }
 
   private async sendFallbackTurn(payload: { audioBase64?: string; mimeType?: string; spokenText?: string }) {
-    if (!this.isRunning || this.isFallbackBusy) return;
+    if (!this.isRunning || this.isFallbackBusy || this.hasFailedConnection) return;
     this.isFallbackBusy = true;
     const myToken = ++this.fallbackTurnToken;
     try {
@@ -1028,13 +1096,46 @@ export class LivePhoneCallController {
     } catch {}
     const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     this.fallbackAbortController = abortCtrl;
+    let timedOutHard = false;
+    const turnWatchdog = abortCtrl
+      ? window.setTimeout(() => {
+          timedOutHard = true;
+          abortCtrl.abort();
+        }, 22000)
+      : null;
 
     const snap = getOwnerAuthSnapshot();
     const isOwnerVerified = snap.isOwnerVerified;
 
     try {
       if (!isAppOnline()) {
-        throw new Error('offline_local_mode');
+        if (payload.spokenText) {
+          const offlineRes = await runOfflineZaraBrain({
+            userText: payload.spokenText,
+            language: this.language,
+            isOwnerVerified,
+            userNickname: isOwnerVerified ? this.config.userNickname : 'Friend',
+            loveMode: isOwnerVerified ? this.config.loveMode : false,
+            schedules: [],
+            memories: [],
+          });
+          if (!this.isRunning || this.fallbackTurnToken !== myToken) return;
+          this.cb.onZaraTranscript(offlineRes.replyText, true);
+          this.cb.onTurnPairComplete(payload.spokenText, offlineRes.replyText);
+          await audioService.speakText(offlineRes.replyText, {
+            language: this.language,
+            rate: this.config.voiceSpeed,
+            voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
+            emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
+            loveMode: isOwnerVerified ? this.config.loveMode : false,
+            romanceIntensity: isOwnerVerified ? this.config.romanceIntensity : 'calm',
+            emotionMode: isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
+            userText: payload.spokenText,
+          });
+        } else {
+          this.cb.onError('No internet connection — cannot recognize speech right now.');
+        }
+        return;
       }
 
       const historyPayload = this.history.slice(-14).map((m) => ({
@@ -1046,8 +1147,10 @@ export class LivePhoneCallController {
       const authHeaders = await getOwnerAuthHeaders();
       if (!this.isRunning || this.fallbackTurnToken !== myToken) return;
 
+      const skipServerTts = audioService.shouldClientHandleKeystoreElevenLabs();
+
       const res = await fetchWithContainerWakeup(
-        '/api/voice-chat',
+        '/api/voice-chat-stream',
         {
           method: 'POST',
           signal: abortCtrl ? abortCtrl.signal : undefined,
@@ -1072,91 +1175,193 @@ export class LivePhoneCallController {
             userNickname: isOwnerVerified ? this.config.userNickname : 'Friend',
             voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
             emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
+            elevenLabsVoiceId: this.config.elevenLabsVoiceId || '',
             memoryDigest: isOwnerVerified ? this.memoryDigest : '',
             brainMode: this.config.brainMode || 'auto',
             ttsEngine: this.config.ttsEngine || 'hunter_tts_ultra_premium',
             enabledAiEngines: this.config.enabledAiEngines,
+            skipServerTts,
           }),
         },
-        { maxWakeRetries: 2 }
+        { maxWakeRetries: 1, timeoutMs: 21000 }
       );
 
       if (!this.isRunning || this.fallbackTurnToken !== myToken) return;
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        throw new Error(errBody?.error || `HTTP ${res.status}`);
+      }
 
-      if (res.ok) {
-        const data = await res.json();
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('ndjson') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let detectedVoiceLang: string = this.language;
+        let userHeard = payload.spokenText || '';
+        let replyText = '';
+        const streamPlayback: {
+          queue: ReturnType<typeof audioService.createStreamSpeechQueue> | null;
+          keystorePromise: Promise<void> | null;
+        } = {
+          queue: null,
+          keystorePromise: null,
+        };
+
+        const handleNdjsonEvent = (ev: any) => {
+          if (!ev || !this.isRunning || this.fallbackTurnToken !== myToken) return;
+          if (ev.type === 'transcript') {
+            userHeard = ev.userTranscription || userHeard;
+            if (ev.detectedVoiceLang) detectedVoiceLang = ev.detectedVoiceLang;
+            if (userHeard) {
+              this.cb.onUserTranscript(userHeard);
+              this.checkAndFireVoiceCommand(userHeard);
+            }
+          } else if (ev.type === 'silence') {
+            if (ev.sttUnavailable) {
+              this.cb.onError('Voice recognition momentarily busy — please speak again.');
+            }
+          } else if (ev.type === 'reply_text' && ev.zaraReply) {
+            replyText = ev.zaraReply;
+            if (ev.detectedVoiceLang) detectedVoiceLang = ev.detectedVoiceLang;
+            if (ev.deviceAction?.appId) {
+              const act =
+                ev.deviceAction.action === 'drop_call'
+                  ? 'drop_call'
+                  : ev.deviceAction.action === 'close_zara'
+                  ? 'close_zara'
+                  : ev.deviceAction.action === 'back'
+                  ? 'back'
+                  : ev.deviceAction.action === 'close'
+                  ? 'close'
+                  : 'open';
+              this.cb.onDeviceAction?.(act, ev.deviceAction.appId);
+            }
+            this.cb.onZaraTranscript(replyText, true);
+            if (userHeard) {
+              this.cb.onTurnPairComplete(userHeard, replyText);
+            }
+            if (skipServerTts) {
+              streamPlayback.keystorePromise = audioService.speakText(replyText, {
+                language: detectedVoiceLang,
+                rate: this.config.voiceSpeed,
+                voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
+                emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
+                loveMode: isOwnerVerified ? this.config.loveMode : false,
+                romanceIntensity: isOwnerVerified ? this.config.romanceIntensity : 'calm',
+                emotionMode: isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
+                userText: userHeard,
+              });
+            } else {
+              streamPlayback.queue = audioService.createStreamSpeechQueue({
+                language: detectedVoiceLang,
+                rate: this.config.voiceSpeed,
+                voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
+                emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
+                loveMode: isOwnerVerified ? this.config.loveMode : false,
+                romanceIntensity: isOwnerVerified ? this.config.romanceIntensity : 'calm',
+                emotionMode: isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
+                userText: userHeard,
+              });
+            }
+          } else if (ev.type === 'audio_chunk' && streamPlayback.queue) {
+            streamPlayback.queue.enqueue({
+              text: ev.text || replyText,
+              audio: ev.audio,
+              audioMimeType: ev.audioMimeType,
+              ttsProvider: ev.ttsProvider,
+              detectedVoiceLang: ev.detectedVoiceLang || detectedVoiceLang,
+            });
+          } else if (ev.type === 'error') {
+            this.cb.onError(ev.error || 'Voice streaming error.');
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let nlIdx = buffer.indexOf('\n');
+          while (nlIdx !== -1) {
+            const line = buffer.slice(0, nlIdx).trim();
+            buffer = buffer.slice(nlIdx + 1);
+            if (line) {
+              try {
+                handleNdjsonEvent(JSON.parse(line));
+              } catch {}
+            }
+            nlIdx = buffer.indexOf('\n');
+          }
+        }
+        if (buffer.trim()) {
+          try {
+            handleNdjsonEvent(JSON.parse(buffer.trim()));
+          } catch {}
+        }
+        if (streamPlayback.queue) {
+          await streamPlayback.queue.finishAndWait();
+        }
+        if (streamPlayback.keystorePromise) {
+          await streamPlayback.keystorePromise;
+        }
+        return;
+      }
+
+      const data = await res.json();
+      if (!this.isRunning || this.fallbackTurnToken !== myToken) return;
+      if (data.silence && (data.sttUnavailable || data.orchestration?.sttModelUsed === 'unavailable')) {
+        this.cb.onError('Voice recognition momentarily busy — please speak again.');
+        return;
+      }
+      if (!data.silence && data.zaraReply) {
+        const replyLang = data.detectedVoiceLang || data.detectedLanguage || this.language;
+        if (data.userTranscription) {
+          this.cb.onUserTranscript(data.userTranscription);
+          this.checkAndFireVoiceCommand(data.userTranscription);
+        }
+        if (data.deviceAction?.appId) {
+          const act =
+            data.deviceAction.action === 'drop_call'
+              ? 'drop_call'
+              : data.deviceAction.action === 'close_zara'
+              ? 'close_zara'
+              : data.deviceAction.action === 'back'
+              ? 'back'
+              : data.deviceAction.action === 'close'
+              ? 'close'
+              : 'open';
+          this.cb.onDeviceAction?.(act, data.deviceAction.appId);
+        }
+        this.cb.onZaraTranscript(data.zaraReply, true);
+        if (data.userTranscription) {
+          this.cb.onTurnPairComplete(data.userTranscription, data.zaraReply);
+        }
         if (!this.isRunning || this.fallbackTurnToken !== myToken) return;
-        if (data.silence && (data.sttUnavailable || data.orchestration?.sttModelUsed === 'unavailable')) {
-          this.cb.onError('Voice recognition momentarily busy — please speak again.');
-          return;
-        }
-        if (!data.silence && data.zaraReply) {
-          if (data.userTranscription) {
-            this.cb.onUserTranscript(data.userTranscription);
-            this.checkAndFireVoiceCommand(data.userTranscription);
-          }
-          if (data.deviceAction?.appId) {
-            const act =
-              data.deviceAction.action === 'drop_call'
-                ? 'drop_call'
-                : data.deviceAction.action === 'close_zara'
-                ? 'close_zara'
-                : data.deviceAction.action === 'back'
-                ? 'back'
-                : data.deviceAction.action === 'close'
-                ? 'close'
-                : 'open';
-            this.cb.onDeviceAction?.(act, data.deviceAction.appId);
-          }
-          this.cb.onZaraTranscript(data.zaraReply, true);
-          if (data.userTranscription) {
-            this.cb.onTurnPairComplete(data.userTranscription, data.zaraReply);
-          }
-          if (!this.isRunning || this.fallbackTurnToken !== myToken) return;
-          await audioService.speakText(data.zaraReply, {
-            language: this.language,
-            rate: this.config.voiceSpeed,
-            voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
-            emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
-            loveMode: isOwnerVerified ? this.config.loveMode : false,
-            romanceIntensity: isOwnerVerified ? this.config.romanceIntensity : 'calm',
-            emotionMode: isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
-            base64Audio: data.audio,
-            audioMimeType: data.audioMimeType,
-            userText: data.userTranscription || payload.spokenText,
-          });
-        }
-      } else {
-        throw new Error(`HTTP ${res.status}`);
+        await audioService.speakText(data.zaraReply, {
+          language: replyLang,
+          rate: this.config.voiceSpeed,
+          voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
+          emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
+          loveMode: isOwnerVerified ? this.config.loveMode : false,
+          romanceIntensity: isOwnerVerified ? this.config.romanceIntensity : 'calm',
+          emotionMode: isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
+          base64Audio: data.audio,
+          audioMimeType: data.audioMimeType,
+          ttsProvider: data.ttsProvider,
+          userText: data.userTranscription || payload.spokenText,
+        });
       }
     } catch (err: any) {
-      if (!this.isRunning || this.fallbackTurnToken !== myToken || err?.name === 'AbortError') return;
-      const fallbackUserText = payload.spokenText || 'offline voice command';
-      const offlineRes = await runOfflineZaraBrain({
-        userText: fallbackUserText,
-        language: this.language,
-        isOwnerVerified,
-        userNickname: isOwnerVerified ? this.config.userNickname : 'Friend',
-        loveMode: isOwnerVerified ? this.config.loveMode : false,
-        schedules: [],
-        memories: [],
-      });
       if (!this.isRunning || this.fallbackTurnToken !== myToken) return;
-      this.cb.onZaraTranscript(offlineRes.replyText, true);
-      if (payload.spokenText) {
-        this.cb.onTurnPairComplete(payload.spokenText, offlineRes.replyText);
+      if (err?.name === 'AbortError') {
+        if (timedOutHard) {
+          this.cb.onError('Voice response timed out — please check your internet and speak again.');
+        }
+        return;
       }
-      await audioService.speakText(offlineRes.replyText, {
-        language: this.language,
-        rate: this.config.voiceSpeed,
-        voiceName: normalizeToFemaleVoiceName(this.config.voiceName),
-        emotionalVoiceEnabled: this.config.emotionalVoiceEnabled !== false,
-        loveMode: isOwnerVerified ? this.config.loveMode : false,
-        romanceIntensity: isOwnerVerified ? this.config.romanceIntensity : 'calm',
-        emotionMode: isOwnerVerified ? (this.config.emotionMode || 'apnapan') : 'calm',
-        userText: payload.spokenText,
-      });
+      this.cb.onError(String(err?.message || 'Voice request failed — please check connection and speak again.'));
     } finally {
+      if (turnWatchdog) window.clearTimeout(turnWatchdog);
       if (this.fallbackAbortController === abortCtrl) {
         this.fallbackAbortController = null;
       }

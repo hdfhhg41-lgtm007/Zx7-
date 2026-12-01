@@ -390,6 +390,7 @@ export default function App() {
       voiceGender: 'female',
       voiceName: 'Zephyr',
       elevenLabsVoiceId: '',
+      voiceEngineMode: 'auto',
       emotionalVoiceEnabled: true,
       avatarOutfit: 'cyber_rose',
       portraitId: DEFAULT_ZARA_HOME_PORTRAIT_ID,
@@ -436,6 +437,7 @@ export default function App() {
             /^[A-Za-z0-9_-]{6,64}$/.test(parsed.elevenLabsVoiceId.trim())
               ? parsed.elevenLabsVoiceId.trim()
               : '',
+          voiceEngineMode: parsed?.voiceEngineMode || 'auto',
           emotionalVoiceEnabled: parsed?.emotionalVoiceEnabled ?? true,
           avatarOutfit: parsed?.avatarOutfit || 'cyber_rose',
           portraitId:
@@ -611,6 +613,7 @@ export default function App() {
 
   useEffect(() => {
     audioService.setPreferredTtsEngine(config.ttsEngine || 'hunter_tts_ultra_premium');
+    audioService.setVoiceEngineMode(config.voiceEngineMode || 'auto');
     audioService.setPreferredElevenLabsVoiceId(config.elevenLabsVoiceId || '');
     const timer = window.setTimeout(() => {
       try {
@@ -1373,7 +1376,7 @@ export default function App() {
             },
           ]);
           audioService.speakText(prompt, {
-            language: language === 'auto' ? 'urdu' : language,
+            language,
             pitch: config.voicePitch,
             rate: config.voiceSpeed,
             voiceName: config.voiceName || 'Zephyr',
@@ -1665,7 +1668,7 @@ export default function App() {
       setHomeStatusBanner(`${newItem.appName}: ${newItem.sender}`);
       audioService.selfHealAudioPipeline();
       audioService.speakText(announcement, {
-        language: language === 'auto' ? 'urdu' : language,
+        language,
         rate: config.voiceSpeed,
         voiceName: config.voiceName || 'Zephyr',
       });
@@ -1705,7 +1708,7 @@ export default function App() {
         setHomeStatusBanner(warnMsg);
         audioService.selfHealAudioPipeline();
         audioService.speakText(warnMsg, {
-          language: language === 'auto' ? 'urdu' : language,
+          language,
           rate: config.voiceSpeed,
           voiceName: config.voiceName || 'Zephyr',
         });
@@ -1726,7 +1729,7 @@ export default function App() {
             : `بیٹری ${pct} فیصد رہ گئی ہے، براہ کرم چارجر لگا لیں۔`;
         setHomeStatusBanner(lowMsg);
         audioService.speakText(lowMsg, {
-          language: language === 'auto' ? 'urdu' : language,
+          language,
           rate: config.voiceSpeed,
           voiceName: config.voiceName || 'Zephyr',
         });
@@ -2039,7 +2042,7 @@ export default function App() {
           await audioService.playAudioBase64(res.audio, 1.0, undefined, undefined, 'WhatsApp Digest');
         } else {
           await audioService.speakText(res.digestText, {
-            language: language === 'auto' ? 'urdu' : language,
+            language,
             voiceName: config.voiceName || 'Zephyr',
           });
         }
@@ -2109,7 +2112,7 @@ export default function App() {
       setHomeStatusBanner(reply);
       if (config.autoSpeak) {
         await audioService.speakText(reply, {
-          language: language === 'auto' ? 'urdu' : language,
+          language,
           rate: config.voiceSpeed,
           voiceName: config.voiceName || 'Zephyr',
         });
@@ -2137,7 +2140,7 @@ export default function App() {
       setHomeStatusBanner(reply);
       if (config.autoSpeak) {
         await audioService.speakText(reply, {
-          language: language === 'auto' ? 'urdu' : language,
+          language,
           rate: config.voiceSpeed,
           voiceName: config.voiceName || 'Zephyr',
         });
@@ -2905,7 +2908,7 @@ export default function App() {
             elevenLabsVoiceId: config.elevenLabsVoiceId || '',
             memoryDigest: contextualMemoryDigest,
             scheduleNote,
-            skipServerTts: config.autoSpeak === false,
+            skipServerTts: config.autoSpeak === false || audioService.shouldClientHandleKeystoreElevenLabs(),
             brainMode: config.brainMode || 'auto',
             ttsEngine: config.ttsEngine || 'hunter_tts_ultra_premium',
             enabledAiEngines: config.enabledAiEngines,
@@ -2917,7 +2920,8 @@ export default function App() {
           }),
         },
         {
-          maxWakeRetries: 3,
+          maxWakeRetries: 1,
+          timeoutMs: 18000,
           onWakingUp: () =>
             setHomeStatusBanner('Aaira server waking up — connecting automatically...'),
         }
@@ -2995,7 +2999,7 @@ export default function App() {
       if (config.autoSpeak && voiceTurnTokenRef.current === activeTurnToken) {
         audioService.selfHealAudioPipeline();
         await audioService.speakText(replyText, {
-          language,
+          language: data.detectedVoiceLang || language,
           pitch: config.voicePitch,
           rate: config.voiceSpeed,
           voiceName: effectiveVoiceForAssistant,
@@ -3143,17 +3147,20 @@ export default function App() {
       } catch {}
       const voiceController = typeof AbortController !== 'undefined' ? new AbortController() : null;
       voiceAbortControllerRef.current = voiceController;
+      const skipServerTts =
+        config.autoSpeak === false || audioService.shouldClientHandleKeystoreElevenLabs();
+
       const voiceAbortTimer = voiceController
         ? window.setTimeout(() => {
             timedOutByWatchdog = true;
             voiceController.abort();
-          }, 55_000)
+          }, 22_000)
         : null;
 
       let res: Response;
       try {
         res = await fetchWithContainerWakeup(
-          '/api/voice-chat',
+          '/api/voice-chat-stream',
           {
             method: 'POST',
             signal: voiceController ? voiceController.signal : undefined,
@@ -3193,6 +3200,7 @@ export default function App() {
               brainMode: config.brainMode || 'auto',
               ttsEngine: config.ttsEngine || 'hunter_tts_ultra_premium',
               enabledAiEngines: config.enabledAiEngines,
+              skipServerTts,
               environmentContext: buildEnvironmentContextSummary(
                 environmentSnapshotRef.current,
                 visionMode === 'camera'
@@ -3200,7 +3208,8 @@ export default function App() {
             }),
           },
           {
-            maxWakeRetries: 3,
+            maxWakeRetries: 1,
+            timeoutMs: 21000,
             onWakingUp: () =>
               setHomeStatusBanner('Aaira voice server waking up — connecting automatically...'),
           }
@@ -3217,6 +3226,277 @@ export default function App() {
       }
 
       if (res.ok) {
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        const replyAssistantId = 'zara' as const;
+        const replyAssistantLabel: string = activeAssistantProfile.shortLabel;
+        const timeLabel = getMobileClockSnapshot().shortTime12;
+        const nowId = Date.now();
+
+        if (contentType.includes('ndjson') && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let ndjsonBuffer = '';
+          let heard = '';
+          let detectedVoiceLang: string = language;
+          let handledLocally = false;
+          const streamPlayback: {
+            queue: ReturnType<typeof audioService.createStreamSpeechQueue> | null;
+            keystorePromise: Promise<void> | null;
+          } = {
+            queue: null,
+            keystorePromise: null,
+          };
+
+          const processTranscriptMetadata = (heardText: string) => {
+            if (!heardText) return;
+            capture100DayMemoryIfNotable(heardText);
+            if (detectUserBusyIntent(heardText)) {
+              busyUntilRef.current = Date.now() + 10 * 60_000;
+            }
+            if (!heartLockedNow) {
+              const allowRomanticVoice = Boolean(ownerAuthRef.current.isOwnerVerified && config.loveMode);
+              const voiceShift = detectEmotionForCompanion(
+                heardText,
+                config.emotionMode || 'apnapan',
+                allowRomanticVoice
+              );
+              if (voiceShift.changed) {
+                setConfig((prev) => ({ ...prev, emotionMode: voiceShift.nextMood }));
+              }
+            }
+
+            const voiceAssistantCmd = detectAssistantOrLanguageCommand(heardText);
+            if (voiceAssistantCmd?.type === 'language_switch' && voiceAssistantCmd.targetLanguage) {
+              handledLocally = true;
+              try {
+                voiceController?.abort();
+              } catch {}
+              handleSelectLanguage(voiceAssistantCmd.targetLanguage);
+              const confirmTxt =
+                voiceAssistantCmd.targetLanguage === 'roman_urdu'
+                  ? 'Ji bilkul! Ab maine Roman Urdu style active kar diya hai.'
+                  : `Language switched to ${voiceAssistantCmd.targetLanguage}.`;
+              appendActiveMessages((prev) => [
+                ...prev,
+                {
+                  id: `${nowId}-u`,
+                  sender: 'user',
+                  text: heardText,
+                  timestamp: timeLabel,
+                  createdAtMs: nowId,
+                  language,
+                },
+                {
+                  id: `${nowId + 1}-z`,
+                  sender: 'zara',
+                  text: confirmTxt,
+                  timestamp: timeLabel,
+                  createdAtMs: nowId + 1,
+                  language: voiceAssistantCmd.targetLanguage,
+                },
+              ]);
+              audioService
+                .speakText(confirmTxt, {
+                  voiceName: config.voiceName,
+                  language:
+                    voiceAssistantCmd.targetLanguage === 'roman_urdu'
+                      ? 'urdu'
+                      : voiceAssistantCmd.targetLanguage,
+                })
+                .catch(() => {});
+              setHomeStatusBanner(null);
+              return;
+            }
+
+            const parsedVoiceSched = detectScheduleCommandFromText(heardText);
+            if (parsedVoiceSched) {
+              const newSched: AlarmScheduleItem = {
+                id: `sched-${nowId}`,
+                time24: parsedVoiceSched.time24,
+                label: parsedVoiceSched.label,
+                type: parsedVoiceSched.type,
+                repeatDaily: true,
+                enabled: true,
+                createdAtMs: nowId,
+              };
+              setSchedules((prev) => [newSched, ...prev]);
+            } else {
+              executeMobileAppCommand(heardText);
+            }
+          };
+
+          const handleStreamEvent = (ev: any) => {
+            if (!ev || handledLocally || voiceTurnTokenRef.current !== activeTurnToken) return;
+            if (ev.type === 'transcript') {
+              heard = ev.userTranscription || '';
+              if (ev.detectedVoiceLang) detectedVoiceLang = ev.detectedVoiceLang;
+              processTranscriptMetadata(heard);
+            } else if (ev.type === 'silence') {
+              if (ev.sttUnavailable || ev.orchestration?.sttModelUsed === 'unavailable') {
+                const msg =
+                  ev.error ||
+                  'Voice speech-to-text service is busy — please repeat your sentence.';
+                setHomeStatusBanner(msg);
+                setVoiceErrorNotice(msg, 7500);
+              } else {
+                const msg =
+                  ev.message ||
+                  'Could not hear clear words — please speak a little louder or closer to the mic.';
+                setHomeStatusBanner(msg);
+                setVoiceErrorNotice(msg, 6500);
+              }
+            } else if (ev.type === 'reply_text') {
+              setVoiceError(null);
+              const serverVerified = Boolean(ev.ownerVerified);
+              if (ev.detectedVoiceLang) detectedVoiceLang = ev.detectedVoiceLang;
+              const reply =
+                ev.zaraReply ||
+                (detectedVoiceLang === 'english'
+                  ? 'I heard you clearly, how can I help?'
+                  : detectedVoiceLang === 'hindi'
+                  ? 'जी, मैं आपकी बात सुन रही हूँ!'
+                  : 'جی، میں آپ کی بات سن رہی ہوں!');
+
+              if (
+                ev.deviceAction?.appId &&
+                (!heard || (!detectScheduleCommandFromText(heard) && !detectMobileCommandFromText(heard)))
+              ) {
+                if (ev.deviceAction.action === 'drop_call') {
+                  audioService.stopAudio();
+                } else if (ev.deviceAction.action === 'close_zara') {
+                  handleCloseZaraAppNow();
+                } else if (ev.deviceAction.action === 'back') {
+                  handleGoBackCommand(false);
+                } else {
+                  executeMobileAppCommand(
+                    ev.deviceAction.appId,
+                    ev.deviceAction.action === 'close' ? 'close' : 'open'
+                  );
+                }
+              } else if (ev.musicAction && (!heard || !detectMusicControlCommand(heard))) {
+                executeMusicControlCommand(ev.musicAction);
+              }
+
+              appendActiveMessages((prev) => [
+                ...prev,
+                ...(heard
+                  ? [
+                      {
+                        id: `${nowId}-u`,
+                        sender: 'user' as const,
+                        text: heard,
+                        timestamp: timeLabel,
+                        createdAtMs: nowId,
+                        language,
+                        detectedLanguage: ev.detectedLanguage || undefined,
+                      },
+                    ]
+                  : []),
+                {
+                  id: `${nowId}-z`,
+                  sender: 'zara' as const,
+                  text: reply,
+                  timestamp: timeLabel,
+                  createdAtMs: nowId + 1,
+                  language,
+                  assistantId: replyAssistantId,
+                  assistantLabel: replyAssistantLabel,
+                  detectedLanguage: ev.detectedLanguage || undefined,
+                  sources: Array.isArray(ev.sources) ? ev.sources : undefined,
+                },
+              ]);
+              markStudioTaskProgress(heard || 'Voice Command', 'completed');
+              setHomeStatusBanner(null);
+
+              if (config.autoSpeak !== false) {
+                audioService.selfHealAudioPipeline();
+                if (skipServerTts) {
+                  streamPlayback.keystorePromise = audioService.speakText(reply, {
+                    language: detectedVoiceLang,
+                    pitch: config.voicePitch,
+                    rate: config.voiceSpeed,
+                    voiceName: effectiveVoiceForAssistant,
+                    emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
+                    loveMode:
+                      serverVerified && replyAssistantId === 'zara' && !heartLockedNow
+                        ? config.loveMode
+                        : false,
+                    romanceIntensity:
+                      serverVerified && replyAssistantId === 'zara' && !heartLockedNow
+                        ? config.romanceIntensity
+                        : 'calm',
+                    emotionMode:
+                      serverVerified && replyAssistantId === 'zara' && !heartLockedNow
+                        ? config.emotionMode || 'apnapan'
+                        : 'calm',
+                    userText: heard,
+                  });
+                } else {
+                  streamPlayback.queue = audioService.createStreamSpeechQueue({
+                    language: detectedVoiceLang,
+                    pitch: config.voicePitch,
+                    rate: config.voiceSpeed,
+                    voiceName: effectiveVoiceForAssistant,
+                    emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
+                    loveMode:
+                      serverVerified && replyAssistantId === 'zara' && !heartLockedNow
+                        ? config.loveMode
+                        : false,
+                    romanceIntensity:
+                      serverVerified && replyAssistantId === 'zara' && !heartLockedNow
+                        ? config.romanceIntensity
+                        : 'calm',
+                    emotionMode:
+                      serverVerified && replyAssistantId === 'zara' && !heartLockedNow
+                        ? config.emotionMode || 'apnapan'
+                        : 'calm',
+                    userText: heard,
+                  });
+                }
+              }
+            } else if (ev.type === 'audio_chunk' && streamPlayback.queue) {
+              streamPlayback.queue.enqueue({
+                text: ev.text || '',
+                audio: ev.audio,
+                audioMimeType: ev.audioMimeType,
+                ttsProvider: ev.ttsProvider,
+                detectedVoiceLang: ev.detectedVoiceLang || detectedVoiceLang,
+              });
+            } else if (ev.type === 'error') {
+              setVoiceErrorNotice(ev.error || 'Voice processing error.', 7000);
+            }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done || handledLocally) break;
+            ndjsonBuffer += decoder.decode(value, { stream: true });
+            let nl = ndjsonBuffer.indexOf('\n');
+            while (nl !== -1) {
+              const line = ndjsonBuffer.slice(0, nl).trim();
+              ndjsonBuffer = ndjsonBuffer.slice(nl + 1);
+              if (line) {
+                try {
+                  handleStreamEvent(JSON.parse(line));
+                } catch {}
+              }
+              nl = ndjsonBuffer.indexOf('\n');
+            }
+          }
+          if (ndjsonBuffer.trim() && !handledLocally) {
+            try {
+              handleStreamEvent(JSON.parse(ndjsonBuffer.trim()));
+            } catch {}
+          }
+          if (streamPlayback.queue) {
+            await streamPlayback.queue.finishAndWait();
+          }
+          if (streamPlayback.keystorePromise) {
+            await streamPlayback.keystorePromise;
+          }
+          return;
+        }
+
         const data = await res.json();
         if (voiceTurnTokenRef.current !== activeTurnToken) {
           return;
@@ -3241,21 +3521,14 @@ export default function App() {
 
         const serverVerified = Boolean(data.ownerVerified);
         const heard = data.userTranscription || '';
-        const replyAssistantId = 'zara' as const;
-        const replyAssistantLabel: string = activeAssistantProfile.shortLabel;
+        const detectedVoiceLang = data.detectedVoiceLang || language;
         let reply =
           data.zaraReply ||
-          (language === 'english'
+          (detectedVoiceLang === 'english'
             ? 'I heard you clearly, how can I help?'
-            : language === 'hindi'
+            : detectedVoiceLang === 'hindi'
             ? 'जी, मैं आपकी बात सुन रही हूँ!'
-            : language === 'punjabi'
-            ? 'ਜੀ, ਮੈਂ ਤੁਹਾਡੀ ਗੱਲ ਸੁਣ ਰਹੀ ਆਂ!'
-            : serverVerified
-            ? 'جی میری جان، میں آپ کی بات سن رہی ہوں!'
-            : 'جی دوست، میں آپ کی بات سن رہی ہوں!');
-        const timeLabel = getMobileClockSnapshot().shortTime12;
-        const nowId = Date.now();
+            : 'جی، میں آپ کی بات سن رہی ہوں!');
 
         if (heard) {
           capture100DayMemoryIfNotable(heard);
@@ -3311,7 +3584,6 @@ export default function App() {
             return;
           }
 
-          // Route spoken photo-snap or multi-step macro commands through handleSendMessage
           if (
             detectCameraFrontBackCommand(heard)?.action === 'snap_photo' ||
             splitCompoundMacroSteps(heard).length >= 2
@@ -3424,30 +3696,32 @@ export default function App() {
         if (voiceTurnTokenRef.current !== activeTurnToken) {
           return;
         }
-        audioService.selfHealAudioPipeline();
-        await audioService.speakText(reply, {
-          language,
-          pitch: config.voicePitch,
-          rate: config.voiceSpeed,
-          voiceName: effectiveVoiceForAssistant,
-          emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
-          loveMode:
-            serverVerified && replyAssistantId === 'zara' && !heartLockedNow
-              ? config.loveMode
-              : false,
-          romanceIntensity:
-            serverVerified && replyAssistantId === 'zara' && !heartLockedNow
-              ? config.romanceIntensity
-              : 'calm',
-          emotionMode:
-            serverVerified && replyAssistantId === 'zara' && !heartLockedNow
-              ? config.emotionMode || 'apnapan'
-              : 'calm',
-          base64Audio: heard && detectScheduleCommandFromText(heard) ? undefined : data.audio,
-          audioMimeType: data.audioMimeType,
-          ttsProvider: data.ttsProvider || data.orchestration?.ttsProviderUsed || null,
-          userText: heard,
-        });
+        if (config.autoSpeak !== false) {
+          audioService.selfHealAudioPipeline();
+          await audioService.speakText(reply, {
+            language: detectedVoiceLang,
+            pitch: config.voicePitch,
+            rate: config.voiceSpeed,
+            voiceName: effectiveVoiceForAssistant,
+            emotionalVoiceEnabled: config.emotionalVoiceEnabled !== false,
+            loveMode:
+              serverVerified && replyAssistantId === 'zara' && !heartLockedNow
+                ? config.loveMode
+                : false,
+            romanceIntensity:
+              serverVerified && replyAssistantId === 'zara' && !heartLockedNow
+                ? config.romanceIntensity
+                : 'calm',
+            emotionMode:
+              serverVerified && replyAssistantId === 'zara' && !heartLockedNow
+                ? config.emotionMode || 'apnapan'
+                : 'calm',
+            base64Audio: heard && detectScheduleCommandFromText(heard) ? undefined : data.audio,
+            audioMimeType: data.audioMimeType,
+            ttsProvider: data.ttsProvider || data.orchestration?.ttsProviderUsed || null,
+            userText: heard,
+          });
+        }
       } else {
         const errPayload = await res.json().catch(() => null);
         const serverErr =
@@ -4284,7 +4558,7 @@ export default function App() {
       },
     ]);
     await audioService.speakText(brief, {
-      language: language === 'auto' ? 'urdu' : language,
+      language,
       rate: config.voiceSpeed,
       voiceName: config.voiceName || 'Zephyr',
     });
@@ -4305,7 +4579,7 @@ export default function App() {
     setHomeStatusBanner(warnMsg);
     audioService.selfHealAudioPipeline();
     audioService.speakText(warnMsg, {
-      language: language === 'auto' ? 'urdu' : language,
+      language,
       rate: config.voiceSpeed,
       voiceName: config.voiceName || 'Zephyr',
     });
@@ -4719,7 +4993,7 @@ export default function App() {
               );
               setHomeStatusBanner(prompt);
               audioService.speakText(prompt, {
-                language: language === 'auto' ? 'urdu' : language,
+                language,
                 rate: config.voiceSpeed,
                 voiceName: config.voiceName || 'Zephyr',
               });
